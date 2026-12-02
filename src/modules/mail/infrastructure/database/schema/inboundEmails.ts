@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -44,6 +45,8 @@ export const inboundEmails = mailSchema
       messageId: uuid('message_id'),
       internetMessageId: text('internet_message_id'),
       droppedAttachments: integer('dropped_attachments').default(0).notNull(),
+      // The stored body was shortened to INBOUND_MAX_BODY_BYTES or its HTML was dropped.
+      bodyTruncated: boolean('body_truncated').default(false).notNull(),
       createdAt: timestamp('created_at', { withTimezone: true, precision: 3 })
         .defaultNow()
         .notNull(),

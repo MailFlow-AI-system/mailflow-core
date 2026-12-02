@@ -5,6 +5,8 @@ import type { InboundEmailConfig } from './types.js'
 export const MAX_INBOUND_RAW_BYTES = 25 * 1024 * 1024
 /** Bounded by the mail.attachment size check. */
 export const MAX_INBOUND_ATTACHMENT_BYTES = 10_000_000
+/** Keeps sanitizing one body well under a second. */
+export const MAX_INBOUND_BODY_BYTES = 5_000_000
 
 const flag = z.enum(['true', 'false']).default('false')
 const integer = (minimum: number, maximum: number, fallback: number) =>
@@ -31,6 +33,7 @@ const enabledSchema = z.object({
   INBOUND_MAX_RAW_BYTES: integer(1024, MAX_INBOUND_RAW_BYTES, MAX_INBOUND_RAW_BYTES),
   INBOUND_MAX_ATTACHMENTS: integer(0, 100, 20),
   INBOUND_MAX_ATTACHMENT_BYTES: integer(1, MAX_INBOUND_ATTACHMENT_BYTES, 10_000_000),
+  INBOUND_MAX_BODY_BYTES: integer(1024, MAX_INBOUND_BODY_BYTES, 1_000_000),
   INBOUND_ADDRESS_CHECKS_PER_MINUTE: integer(1, 100_000, 600),
   INBOUND_RECONCILE_INTERVAL_SECONDS: integer(60, 86_400, 600),
   INBOUND_RECONCILE_LOOKBACK_DAYS: integer(1, 31, 2),
@@ -61,6 +64,7 @@ export function loadInboundEmailConfig(
       maxRawBytes: config.INBOUND_MAX_RAW_BYTES,
       maxAttachmentCount: config.INBOUND_MAX_ATTACHMENTS,
       maxAttachmentBytes: config.INBOUND_MAX_ATTACHMENT_BYTES,
+      maxBodyBytes: config.INBOUND_MAX_BODY_BYTES,
     },
     addressChecksPerMinute: config.INBOUND_ADDRESS_CHECKS_PER_MINUTE,
     reconcileIntervalMs: config.INBOUND_RECONCILE_INTERVAL_SECONDS * 1000,

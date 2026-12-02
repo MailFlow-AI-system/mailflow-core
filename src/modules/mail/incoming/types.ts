@@ -4,6 +4,8 @@ export type InboundLimits = {
   maxRawBytes: number
   maxAttachmentCount: number
   maxAttachmentBytes: number
+  /** UTF-8 bytes kept from each of the HTML and text bodies before any HTML work. */
+  maxBodyBytes: number
 }
 
 export type InboundEmailConfig =
@@ -84,6 +86,8 @@ export type ParsedInboundMessage = {
   html: string | null
   attachments: ParsedInboundAttachment[]
   droppedAttachments: number
+  /** The HTML or text body was shortened or the HTML was dropped; the text carries a marker. */
+  bodyTruncated: boolean
 }
 
 export type InboundJob = {

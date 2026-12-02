@@ -204,7 +204,8 @@ export function createInboundEmailRepository(pool: InboundPool) {
             }
           const finished = await client.query(
             `update mail.inbound_email set state = 'processed', workspace_id = $3, message_id = $4,
-              internet_message_id = $5, dropped_attachments = $6, last_error = null,
+              internet_message_id = $5, dropped_attachments = $6, body_truncated = $7,
+              last_error = null,
               lease_token = null, lease_until = null, updated_at = now()
             where id = $1 and lease_token = $2 and state = 'leased'`,
             [
@@ -214,6 +215,7 @@ export function createInboundEmailRepository(pool: InboundPool) {
               record.messageId,
               parsed.internetMessageId,
               parsed.droppedAttachments,
+              parsed.bodyTruncated,
             ],
           )
           if (finished.rowCount !== 1) throw new LeaseLostError()

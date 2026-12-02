@@ -13,6 +13,21 @@ const maxRecipients = 100
 const messageIdPattern = /<[^<>\s]{1,994}>/g
 // biome-ignore lint/suspicious/noControlCharactersInRegex: header values are stripped of them
 const controlCharacters = /[\u0000-\u0008\u000a-\u001f\u007f]/g
+/** Appended to a body that was shortened; trusted text added after sanitization. */
+export const INBOUND_TRUNCATION_MARKER = '[Message truncated]'
+/**
+ * sanitize-html is quadratic in the depth of unclosed elements (100 000 unclosed `<b>` take
+ * about a second per pass). Past this estimated depth the HTML is dropped and the text is
+ * extracted by a linear scan instead; real email nests a few dozen levels.
+ */
+const maxHtmlNesting = 10_000
+const nonNesting = new Set(
+  'area base br col embed hr img input link meta param source track wbr p li dt dd td th tr option thead tbody tfoot'.split(
+    ' ',
+  ),
+)
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
 const contentTypePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/
 
 /**
@@ -43,7 +58,7 @@ export async function parseInboundMessage(
   const from = firstMailbox(email.from)
   const envelopeFrom = clean(fallback.envelopeFrom ?? '', 320) || null
   const senderEmail = clean(from?.address ?? '', 320) || envelopeFrom
-  const html = email.html ? sanitizeEmailHtml(email.html).trim() || null : null
+  const body = boundedBody(email.html, email.text, limits.maxBodyBytes)
   const attachments: ParsedInboundAttachment[] = []
   let droppedAttachments = 0
   for (const part of email.attachments) {
@@ -82,11 +97,86 @@ export async function parseInboundMessage(
     to: addresses(email.to),
     cc: addresses(email.cc),
     subject: clean(email.subject ?? '', 2_000),
-    text: stripNul(email.text ?? (email.html ? htmlToText(email.html) : '')).trim(),
-    html,
+    text: body.text,
+    html: body.html,
     attachments,
     droppedAttachments,
+    bodyTruncated: body.truncated,
   }
+}
+
+/**
+ * Bounds both bodies to `maxBytes` of UTF-8 before any HTML work, so sanitizer cost is capped.
+ * A shortened or degraded body keeps its content and gains a visible marker.
+ */
+function boundedBody(rawHtml: string | undefined, rawText: string | undefined, maxBytes: number) {
+  const htmlInput = rawHtml ? truncateUtf8(stripNul(rawHtml), maxBytes) : null
+  const textInput = rawText ? truncateUtf8(stripNul(rawText), maxBytes) : null
+  let truncated = Boolean(htmlInput?.truncated || textInput?.truncated)
+  let html: string | null = null
+  let derivedText: string | null = null
+  if (htmlInput) {
+    if (nestingDepth(htmlInput.value) > maxHtmlNesting) {
+      truncated = true
+      derivedText = linearText(htmlInput.value)
+    } else {
+      html = sanitizeEmailHtml(htmlInput.value).trim() || null
+      if (!textInput) derivedText = htmlToText(htmlInput.value)
+    }
+  }
+  let text = (textInput?.value ?? derivedText ?? '').trim()
+  if (truncated) {
+    text = text ? `${text}\n\n${INBOUND_TRUNCATION_MARKER}` : INBOUND_TRUNCATION_MARKER
+    if (html) html = `${html}<p>${INBOUND_TRUNCATION_MARKER}</p>`
+  }
+  return { html, text, truncated }
+}
+
+function truncateUtf8(value: string, maxBytes: number) {
+  // A UTF-16 code unit never needs more than three UTF-8 bytes.
+  if (value.length * 3 <= maxBytes) return { value, truncated: false }
+  const bytes = encoder.encode(value)
+  if (bytes.byteLength <= maxBytes) return { value, truncated: false }
+  let end = maxBytes
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--
+  return { value: decoder.decode(bytes.subarray(0, end)), truncated: true }
+}
+
+/** Linear estimate of the deepest open-element stack the sanitizer would build. */
+function nestingDepth(html: string) {
+  let depth = 0
+  let deepest = 0
+  for (const [, closing, name = '', rest = ''] of html.matchAll(
+    /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^<>]*)>/g,
+  )) {
+    const tag = name.toLowerCase()
+    if (nonNesting.has(tag) || rest.endsWith('/')) continue
+    if (closing) depth = Math.max(0, depth - 1)
+    else if (++depth > deepest) deepest = depth
+  }
+  return deepest
+}
+
+/** Drops everything between `<` and `>` in one pass; used only when HTML is not sanitized. */
+function linearText(html: string) {
+  let output = ''
+  let inTag = false
+  for (const character of html) {
+    if (inTag) inTag = character !== '>'
+    else if (character === '<') inTag = true
+    else output += character
+  }
+  return output
+    .replace(/&nbsp;/g, '\u00a0')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .split('\n')
+    .map((line) => line.replace(/[ \t\r\f\v]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
 }
 
 function firstMailbox(address: Address | undefined) {

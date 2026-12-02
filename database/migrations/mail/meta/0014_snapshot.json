@@ -1,5 +1,5 @@
 {
-  "id": "ed3a829d-6c2e-4bac-9720-ece765e4a067",
+  "id": "52704462-c6a5-4fed-8764-68e1e94435e4",
   "prevId": "e04fb1d9-8c13-4b80-9d2c-362390b9782b",
   "version": "7",
   "dialect": "postgresql",
@@ -862,6 +862,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "body_truncated": {
+          "name": "body_truncated",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",

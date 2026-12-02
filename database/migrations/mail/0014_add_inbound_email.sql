@@ -16,6 +16,7 @@ CREATE TABLE "mail"."inbound_email" (
 	"message_id" uuid,
 	"internet_message_id" text,
 	"dropped_attachments" integer DEFAULT 0 NOT NULL,
+	"body_truncated" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "inbound_email_state_check" CHECK ("mail"."inbound_email"."state" in ('pending', 'leased', 'processed', 'failed')),

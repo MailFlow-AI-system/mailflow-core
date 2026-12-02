@@ -23,7 +23,12 @@ if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(databaseUrl).hostname)
   throw new Error('Inbound integration tests require a disposable local PostgreSQL instance')
 
 const domain = 'inbox-dev.mailflow-ai.online'
-const limits = { maxRawBytes: 1_000_000, maxAttachmentCount: 2, maxAttachmentBytes: 1_000 }
+const limits = {
+  maxRawBytes: 1_000_000,
+  maxAttachmentCount: 2,
+  maxAttachmentBytes: 1_000,
+  maxBodyBytes: 1_000_000,
+}
 const recipients: Record<string, { workspaceId: string; ownerId: string }> = {
   acme: { workspaceId: 'workspace-a', ownerId: 'owner-a' },
   globex: { workspaceId: 'workspace-b', ownerId: 'owner-b' },
@@ -473,6 +478,28 @@ ${part('big.bin', 1_001)}${part('one.bin', 10, 'Content-ID: <one@x>')}${part('tw
     expect((await owner.query('SELECT dropped_attachments FROM mail.inbound_email')).rows).toEqual([
       { dropped_attachments: 2 },
     ])
+  })
+
+  it('records on the queue row that a body was truncated', async () => {
+    const key = memory.put(
+      `acme@${domain}`,
+      email({ messageId: '<long@example.com>', body: 'word '.repeat(1_000) }),
+    )
+    await repository.enqueue(key, envelope(`acme@${domain}`), 'webhook')
+    const truncating = createInboundProcessor({
+      repository,
+      storage: memory.storage,
+      resolveRecipient: async (slug) => recipients[slug] ?? null,
+      domain,
+      limits: { ...limits, maxBodyBytes: 1_024 },
+      maxAttempts: 3,
+    })
+    expect(await truncating()).toMatchObject({ outcome: 'processed' })
+    expect((await owner.query('SELECT body_truncated FROM mail.inbound_email')).rows).toEqual([
+      { body_truncated: true },
+    ])
+    const [row] = await messages()
+    expect(row?.body.endsWith('[Message truncated]')).toBe(true)
   })
 
   it('fails permanently for an unknown recipient without storing a message', async () => {

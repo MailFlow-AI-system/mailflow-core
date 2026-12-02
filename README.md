@@ -84,7 +84,11 @@ its `state` back to `pending` and `attempts` to `0`.
 
 Limits: raw messages above `INBOUND_MAX_RAW_BYTES` are rejected by the Worker (and fail at the
 processor); attachments beyond `INBOUND_MAX_ATTACHMENTS` or above `INBOUND_MAX_ATTACHMENT_BYTES`
-are dropped and counted in `dropped_attachments`, and the message is kept.
+are dropped and counted in `dropped_attachments`, and the message is kept. HTML and text bodies are
+cut to `INBOUND_MAX_BODY_BYTES` (default 1 MB) before sanitizing, and HTML nested more than 10 000
+open elements deep is dropped in favor of linearly extracted text, because the sanitizer is
+quadratic in that depth. Either case appends `[Message truncated]` and sets
+`mail.inbound_email.body_truncated`.
 
 HTML is reduced to an allowlist before storage: no scripts, event handlers, forms, frames, SVG,
 MathML, `<style>` or CSS functions other than colors; links allow http, https and mailto only;

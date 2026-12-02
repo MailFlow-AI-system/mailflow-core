@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { parseInboundMessage } from './parseMessage.js'
+import { INBOUND_TRUNCATION_MARKER, parseInboundMessage } from './parseMessage.js'
 import { InboundPermanentError } from './types.js'
 
-const limits = { maxRawBytes: 1_000_000, maxAttachmentCount: 5, maxAttachmentBytes: 1_000 }
+const limits = {
+  maxRawBytes: 4_000_000,
+  maxAttachmentCount: 5,
+  maxAttachmentBytes: 1_000,
+  maxBodyBytes: 1_000_000,
+}
 const encode = (value: string) => new TextEncoder().encode(value.replaceAll('\n', '\r\n'))
 
 function attachment(name: string, contentType: string, content: Buffer, extra = '') {
@@ -61,6 +66,7 @@ Hello team
       html: null,
       attachments: [],
       droppedAttachments: 0,
+      bodyTruncated: false,
     })
   })
 
@@ -209,5 +215,88 @@ x
     await expect(
       parseInboundMessage(new Uint8Array(1_001), { ...limits, maxRawBytes: 1_000 }),
     ).rejects.toMatchObject({ code: 'raw_too_large' })
+  })
+
+  describe('body limits', () => {
+    const htmlMessage = (html: string) =>
+      encode(`From: sender@example.com
+Subject: Big
+Content-Type: text/html; charset=utf-8
+
+${html}
+`)
+    const textMessage = (text: string) =>
+      encode(`From: sender@example.com
+Subject: Big
+Content-Type: text/plain; charset=utf-8
+
+${text}
+`)
+
+    it('keeps bodies within the limit untouched', async () => {
+      const parsed = await parseInboundMessage(textMessage('a'.repeat(900)), {
+        ...limits,
+        maxBodyBytes: 1_000,
+      })
+      expect(parsed.text).toBe('a'.repeat(900))
+      expect(parsed.bodyTruncated).toBe(false)
+    })
+
+    it('truncates a text body to the byte limit and marks it', async () => {
+      const parsed = await parseInboundMessage(textMessage('é'.repeat(2_000)), {
+        ...limits,
+        maxBodyBytes: 1_001,
+      })
+      expect(parsed.bodyTruncated).toBe(true)
+      expect(parsed.text).toBe(`${'é'.repeat(500)}\n\n${INBOUND_TRUNCATION_MARKER}`)
+    })
+
+    it('truncates HTML before sanitizing it and appends a trusted marker', async () => {
+      const parsed = await parseInboundMessage(
+        htmlMessage(`${'<p>row</p>'.repeat(300)}<script>alert(1)</script>`),
+        { ...limits, maxBodyBytes: 1_000 },
+      )
+      expect(parsed.bodyTruncated).toBe(true)
+      expect(parsed.html?.startsWith('<p>row</p>')).toBe(true)
+      expect(parsed.html?.endsWith(`<p>${INBOUND_TRUNCATION_MARKER}</p>`)).toBe(true)
+      expect(parsed.html?.length).toBeLessThan(1_100)
+      expect(parsed.html).not.toContain('script')
+      expect(parsed.text.endsWith(INBOUND_TRUNCATION_MARKER)).toBe(true)
+    })
+
+    it('drops HTML nested deeper than the sanitizer can bound and keeps linear text', async () => {
+      const parsed = await parseInboundMessage(
+        htmlMessage(`${'<span>'.repeat(20_000)}deep &amp; text`),
+        limits,
+      )
+      expect(parsed.html).toBeNull()
+      expect(parsed.text).toBe(`deep & text\n\n${INBOUND_TRUNCATION_MARKER}`)
+      expect(parsed.bodyTruncated).toBe(true)
+    })
+
+    it('parses, sanitizes and converts pathological HTML in under two seconds', async () => {
+      const unclosed = '<b>'.repeat(100_000)
+      const nearLimit =
+        '<p style="color:#333">Hello <b>team</b> <a href="https://x.test">l</a></p>'.repeat(
+          Math.ceil(1_100_000 / 75),
+        )
+      const cases = [
+        ['100000 unclosed <b>', htmlMessage(unclosed)],
+        ['HTML around the 1 MB limit', htmlMessage(nearLimit)],
+        [
+          'unclosed <b> after a large payload',
+          htmlMessage(`${nearLimit.slice(0, 600_000)}${unclosed}`),
+        ],
+        ['text around the 1 MB limit', textMessage('word '.repeat(220_000))],
+      ] as const
+      for (const [name, raw] of cases) {
+        const started = performance.now()
+        const parsed = await parseInboundMessage(raw, limits)
+        const elapsed = performance.now() - started
+        console.info(`[inbound body limit] ${name}: ${elapsed.toFixed(0)} ms`)
+        expect(elapsed).toBeLessThan(2_000)
+        expect(parsed.text.length).toBeGreaterThan(0)
+      }
+    })
   })
 })
