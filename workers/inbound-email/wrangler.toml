@@ -1,0 +1,29 @@
+# Cloudflare Email Worker for MailFlow inbound email. Deploy only with an explicit environment:
+#   bunx wrangler@4 deploy --env development|staging|production
+# Required secret per environment (never committed, never a var):
+#   bunx wrangler@4 secret put INBOUND_WEBHOOK_SECRET --env <environment>
+# It must equal the API's and the worker service's INBOUND_WEBHOOK_SECRET in that environment.
+# The Email Routing catch-all rule for the inbox subdomain is configured in the dashboard and
+# points at the script name of the same environment.
+name = "mailflow-inbound-dev"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[observability]
+enabled = true
+
+[env.development]
+name = "mailflow-inbound-dev"
+vars = { INBOUND_API_URL = "https://api-dev.mailflow-ai.online" }
+r2_buckets = [{ binding = "INBOUND_BUCKET", bucket_name = "mailflow-attachments-development" }]
+
+[env.staging]
+name = "mailflow-inbound-staging"
+vars = { INBOUND_API_URL = "https://api-staging.mailflow-ai.online" }
+r2_buckets = [{ binding = "INBOUND_BUCKET", bucket_name = "mailflow-attachments-staging" }]
+
+[env.production]
+name = "mailflow-inbound"
+vars = { INBOUND_API_URL = "https://api.mailflow-ai.online" }
+r2_buckets = [{ binding = "INBOUND_BUCKET", bucket_name = "mailflow-attachments-production" }]

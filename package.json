@@ -37,7 +37,7 @@
     "test:workspace-switching:server": "tsx --conditions=development test/workspaceSwitching/browserServer.ts",
     "test:onboarding:server": "tsx --conditions=development test/onboarding/browserServer.ts",
     "observability:collector:validate": "bash scripts/observability/validateCollector.sh",
-    "check": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run build",
+    "check": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run build && bun run check:inbound-worker",
     "db:generate:identity-workspace": "infisical run --env=dev --path=/mailflow-core -- drizzle-kit generate --config=database/configs/identityWorkspace.ts",
     "db:generate:mail": "infisical run --env=dev --path=/mailflow-core -- drizzle-kit generate --config=database/configs/mail.ts",
     "db:migrate": "infisical run --env=dev --path=/mailflow-core -- tsx src/entrypoints/migrate.ts",
@@ -51,7 +51,8 @@
     "deploy:configure": "tsx src/entrypoints/configureRailwayMigrations.ts --apply",
     "attachments:cleanup": "tsx --conditions=development src/entrypoints/cleanupAttachments.ts",
     "db:setup:local": "tsx scripts/local/setup.ts",
-    "dev:workspace-sample": "tsx scripts/local/workspaceSample.ts"
+    "dev:workspace-sample": "tsx scripts/local/workspaceSample.ts",
+    "check:inbound-worker": "bun install --cwd workers/inbound-email --frozen-lockfile && bun run --cwd workers/inbound-email check"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1157.0",
