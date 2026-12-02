@@ -30,7 +30,7 @@ import { createApp } from '../app.js'
 
 const config = loadConfig(process.env)
 // Fails before any connection when inbound email is enabled but misconfigured.
-const inboundEmail = loadInboundEmailConfig(process.env)
+const inboundEmail = loadInboundEmailConfig(process.env, 'api')
 const telemetry = await startObservability(config, 'mailflow-core-api')
 const logger = createLogger(config, telemetry.serviceName)
 const database = createDatabase(config.databaseUrl, logger)

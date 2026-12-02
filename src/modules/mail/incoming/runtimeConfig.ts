@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { InboundEmailConfig } from './types.js'
+import type { EnabledInboundEmailConfig, InboundEmailConfig, InboundEmailService } from './types.js'
 
 /** Cloudflare Email Routing accepts at most 25 MiB per message. */
 export const MAX_INBOUND_RAW_BYTES = 25 * 1024 * 1024
@@ -21,11 +21,14 @@ const integer = (minimum: number, maximum: number, fallback: number) =>
 const hostname =
   /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 
-const enabledSchema = z.object({
+const secretSchema = z.object({
   INBOUND_WEBHOOK_SECRET: z
     .string()
     .min(32)
     .refine((value) => !/replace|change-?me|example/i.test(value)),
+})
+
+const enabledSchema = z.object({
   INBOUND_EMAIL_DOMAIN: z
     .string()
     .transform((value) => value.toLowerCase())
@@ -41,24 +44,30 @@ const enabledSchema = z.object({
 
 /**
  * Inbound email is dark by default. Once enabled, the API and the worker refuse to start
- * unless every required variable is present and valid; there are no default secrets.
+ * unless every variable they use is present and valid; there are no default secrets. The
+ * worker never receives the webhook secret: it only reads R2 and the database.
  */
+export function loadInboundEmailConfig<Service extends InboundEmailService>(
+  environment: Record<string, string | undefined>,
+  service: Service,
+): InboundEmailConfig<Service>
 export function loadInboundEmailConfig(
   environment: Record<string, string | undefined>,
+  service: InboundEmailService,
 ): InboundEmailConfig {
   const enabled = flag.safeParse(environment.INBOUND_EMAIL_ENABLED)
   if (!enabled.success) throw new Error('INBOUND_EMAIL_ENABLED must be true or false')
   if (enabled.data !== 'true') return { enabled: false }
-  const parsed = enabledSchema.safeParse(environment)
+  const schema = service === 'api' ? enabledSchema.extend(secretSchema.shape) : enabledSchema
+  const parsed = schema.safeParse(environment)
   if (!parsed.success) {
     // Only variable names are reported; values (including the secret) never reach logs.
     const names = [...new Set(parsed.error.issues.map((issue) => String(issue.path[0])))]
     throw new Error(`Invalid inbound email configuration: ${names.sort().join(', ')}`)
   }
   const config = parsed.data
-  return {
+  const shared: EnabledInboundEmailConfig = {
     enabled: true,
-    webhookSecret: config.INBOUND_WEBHOOK_SECRET,
     domain: config.INBOUND_EMAIL_DOMAIN,
     limits: {
       maxRawBytes: config.INBOUND_MAX_RAW_BYTES,
@@ -70,4 +79,6 @@ export function loadInboundEmailConfig(
     reconcileIntervalMs: config.INBOUND_RECONCILE_INTERVAL_SECONDS * 1000,
     reconcileLookbackDays: config.INBOUND_RECONCILE_LOOKBACK_DAYS,
   }
+  if (service === 'worker') return shared
+  return { ...shared, webhookSecret: secretSchema.parse(environment).INBOUND_WEBHOOK_SECRET }
 }

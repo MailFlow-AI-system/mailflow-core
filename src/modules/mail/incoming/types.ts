@@ -8,19 +8,22 @@ export type InboundLimits = {
   maxBodyBytes: number
 }
 
-export type InboundEmailConfig =
+/** Settings shared by the API and the worker service. */
+export type EnabledInboundEmailConfig = {
+  enabled: true
+  domain: string
+  limits: InboundLimits
+  addressChecksPerMinute: number
+  reconcileIntervalMs: number
+  reconcileLookbackDays: number
+}
+export type InboundEmailService = 'api' | 'worker'
+/** Only the API verifies webhook signatures, so only it holds the secret. */
+export type InboundEmailConfig<Service extends InboundEmailService = InboundEmailService> =
   | { enabled: false }
-  | {
-      enabled: true
-      webhookSecret: string
-      domain: string
-      limits: InboundLimits
-      addressChecksPerMinute: number
-      reconcileIntervalMs: number
-      reconcileLookbackDays: number
-    }
-
-export type EnabledInboundEmailConfig = Extract<InboundEmailConfig, { enabled: true }>
+  | (Service extends 'api'
+      ? EnabledInboundEmailConfig & { webhookSecret: string }
+      : EnabledInboundEmailConfig)
 
 /** The workspace that owns an inbound address and the member that owns its stored files. */
 export type InboundRecipient = { workspaceId: string; ownerId: string }

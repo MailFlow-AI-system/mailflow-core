@@ -10,19 +10,24 @@ const enabled = {
 
 describe('inbound email runtime config', () => {
   it('is disabled by default and ignores the other inbound variables', () => {
-    expect(loadInboundEmailConfig({})).toEqual({ enabled: false })
+    expect(loadInboundEmailConfig({}, 'api')).toEqual({ enabled: false })
     expect(
-      loadInboundEmailConfig({ INBOUND_EMAIL_ENABLED: 'false', INBOUND_WEBHOOK_SECRET: 'x' }),
+      loadInboundEmailConfig(
+        { INBOUND_EMAIL_ENABLED: 'false', INBOUND_WEBHOOK_SECRET: 'x' },
+        'api',
+      ),
     ).toEqual({ enabled: false })
   })
 
   it('rejects an enable flag that is not exactly true or false', () => {
     for (const value of ['TRUE', '1', 'yes', ''])
-      expect(() => loadInboundEmailConfig({ ...enabled, INBOUND_EMAIL_ENABLED: value })).toThrow()
+      expect(() =>
+        loadInboundEmailConfig({ ...enabled, INBOUND_EMAIL_ENABLED: value }, 'api'),
+      ).toThrow()
   })
 
   it('loads safe defaults for every limit when enabled', () => {
-    expect(loadInboundEmailConfig(enabled)).toEqual({
+    expect(loadInboundEmailConfig(enabled, 'api')).toEqual({
       enabled: true,
       webhookSecret: secret,
       domain: 'inbox-dev.mailflow-ai.online',
@@ -40,17 +45,20 @@ describe('inbound email runtime config', () => {
 
   it('accepts explicit limits inside their bounds', () => {
     expect(
-      loadInboundEmailConfig({
-        ...enabled,
-        INBOUND_EMAIL_DOMAIN: 'INBOX.mailflow-ai.online',
-        INBOUND_MAX_RAW_BYTES: '1048576',
-        INBOUND_MAX_ATTACHMENTS: '3',
-        INBOUND_MAX_ATTACHMENT_BYTES: '500000',
-        INBOUND_MAX_BODY_BYTES: '200000',
-        INBOUND_ADDRESS_CHECKS_PER_MINUTE: '60',
-        INBOUND_RECONCILE_INTERVAL_SECONDS: '120',
-        INBOUND_RECONCILE_LOOKBACK_DAYS: '7',
-      }),
+      loadInboundEmailConfig(
+        {
+          ...enabled,
+          INBOUND_EMAIL_DOMAIN: 'INBOX.mailflow-ai.online',
+          INBOUND_MAX_RAW_BYTES: '1048576',
+          INBOUND_MAX_ATTACHMENTS: '3',
+          INBOUND_MAX_ATTACHMENT_BYTES: '500000',
+          INBOUND_MAX_BODY_BYTES: '200000',
+          INBOUND_ADDRESS_CHECKS_PER_MINUTE: '60',
+          INBOUND_RECONCILE_INTERVAL_SECONDS: '120',
+          INBOUND_RECONCILE_LOOKBACK_DAYS: '7',
+        },
+        'api',
+      ),
     ).toMatchObject({
       domain: 'inbox.mailflow-ai.online',
       limits: {
@@ -93,15 +101,45 @@ describe('inbound email runtime config', () => {
   ])('fails fast when enabled and %s is %j', (name, value) => {
     const environment: Record<string, string | undefined> = { ...enabled, [name]: value }
     if (value === undefined) delete environment[name]
-    expect(() => loadInboundEmailConfig(environment)).toThrow(/inbound email/i)
+    expect(() => loadInboundEmailConfig(environment, 'api')).toThrow(/inbound email/i)
   })
 
   it('never echoes the secret in the failure message', () => {
     try {
-      loadInboundEmailConfig({ ...enabled, INBOUND_WEBHOOK_SECRET: 'short-secret-value' })
+      loadInboundEmailConfig({ ...enabled, INBOUND_WEBHOOK_SECRET: 'short-secret-value' }, 'api')
       expect.unreachable()
     } catch (error) {
       expect(String(error)).not.toContain('short-secret-value')
     }
+  })
+
+  describe('worker service', () => {
+    const { INBOUND_WEBHOOK_SECRET: _secret, ...withoutSecret } = enabled
+
+    it('starts without the webhook secret, which only the API verifies', () => {
+      const config = loadInboundEmailConfig(withoutSecret, 'worker')
+      expect(config).toMatchObject({ enabled: true, domain: 'inbox-dev.mailflow-ai.online' })
+      expect(config).not.toHaveProperty('webhookSecret')
+    })
+
+    it('never keeps a secret that happens to be set', () => {
+      expect(loadInboundEmailConfig(enabled, 'worker')).not.toHaveProperty('webhookSecret')
+      expect(
+        loadInboundEmailConfig({ ...withoutSecret, INBOUND_WEBHOOK_SECRET: 'short' }, 'worker'),
+      ).toMatchObject({ enabled: true })
+    })
+
+    it('still fails fast on the variables the worker uses', () => {
+      expect(() =>
+        loadInboundEmailConfig({ ...withoutSecret, INBOUND_EMAIL_DOMAIN: 'localhost' }, 'worker'),
+      ).toThrow(/INBOUND_EMAIL_DOMAIN/)
+      expect(() =>
+        loadInboundEmailConfig({ ...withoutSecret, INBOUND_MAX_BODY_BYTES: '0' }, 'worker'),
+      ).toThrow(/INBOUND_MAX_BODY_BYTES/)
+    })
+
+    it('keeps requiring the secret for the API', () => {
+      expect(() => loadInboundEmailConfig(withoutSecret, 'api')).toThrow(/INBOUND_WEBHOOK_SECRET/)
+    })
   })
 })

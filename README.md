@@ -107,7 +107,8 @@ images allow `cid:` and raster `data:` URLs. Remote images are not loaded: their
 
 Rollout: apply Mail and Identity migrations `0014`, repeat the runtime role grants (including
 `EXECUTE` on `identity_workspace.resolve_inbound_recipient(text)`), set the variables in
-[.env.example](.env.example) on the API and worker services, then deploy the Worker.
+[.env.example](.env.example) on the API and worker services (`INBOUND_WEBHOOK_SECRET` on the API
+only), then deploy the Worker.
 
 ## Local workspaces
 

@@ -18,7 +18,7 @@ import { waitForShutdown } from '#shared/runtime/waitForShutdown'
 
 const config = loadConfig(process.env)
 // Fails before any connection when inbound email is enabled but misconfigured.
-const inboundEmail = loadInboundEmailConfig(process.env)
+const inboundEmail = loadInboundEmailConfig(process.env, 'worker')
 const telemetry = await startObservability(config, 'mailflow-core-worker')
 const logger = createLogger(config, telemetry.serviceName)
 const database = createDatabase(config.databaseUrl, logger)
