@@ -14,6 +14,8 @@ AS $$
     AND length(target_slug) <= 63
     AND target_slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'
     AND o.slug = target_slug
+  -- workspace_one_owner already allows one owner; the order keeps LIMIT 1 deterministic anyway.
+  ORDER BY m.created_at, m.user_id
   LIMIT 1
 $$;
 --> statement-breakpoint
