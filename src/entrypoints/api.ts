@@ -77,7 +77,7 @@ const app = createApp({
           resolveRecipient: createInboundRecipientResolver(database.pool),
           consumeBudget: createRequestBudget(
             database.pool,
-            'inbound-email:address-check',
+            'inbound-email:address-check-rejections',
             inboundEmail.addressChecksPerMinute,
           ),
           enqueue: createInboundEmailRepository(database.pool).enqueue,

@@ -126,14 +126,46 @@ describe('inbound email machine-to-machine routes', () => {
       }
     })
 
-    it('is rate limited with a retry hint and no lookup', async () => {
-      const { app, resolveRecipient } = setup({ budget: 12 })
-      const response = await app.request(
-        signed(INBOUND_ROUTES.addressCheck, check(`acme@${domain}`)),
-      )
-      expect(response.status).toBe(429)
-      expect(response.headers.get('retry-after')).toBe('12')
-      expect(resolveRecipient).not.toHaveBeenCalled()
+    it('charges the budget only for rejected recipients', async () => {
+      const { app, consumeBudget } = setup()
+      await app.request(signed(INBOUND_ROUTES.addressCheck, check(`acme@${domain}`)))
+      expect(consumeBudget).not.toHaveBeenCalled()
+      await app.request(signed(INBOUND_ROUTES.addressCheck, check(`missing@${domain}`)))
+      expect(consumeBudget).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps accepting valid recipients after rejections exhaust the budget', async () => {
+      const remaining = { value: 2 }
+      const budgeted = createInboundEmailRoutes({
+        secret,
+        domain,
+        resolveRecipient: async (slug) =>
+          slug === 'acme' ? { workspaceId: 'workspace-a', ownerId: 'owner-a' } : null,
+        consumeBudget: async () => (remaining.value-- > 0 ? 0 : 12),
+        enqueue: async () => 'queued',
+      })
+      const ask = (recipient: string) =>
+        budgeted.request(signed(INBOUND_ROUTES.addressCheck, check(recipient)))
+
+      for (const recipient of [`gone-1@${domain}`, `gone-2@${domain}`]) {
+        const response = await ask(recipient)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({ accept: false })
+      }
+
+      const valid = await ask(`acme@${domain}`)
+      expect(valid.status).toBe(200)
+      expect(await valid.json()).toEqual({ accept: true })
+
+      const throttled = await ask(`gone-3@${domain}`)
+      expect(throttled.status).toBe(429)
+      expect(throttled.headers.get('retry-after')).toBe('12')
+      expect(await throttled.json()).toMatchObject({ code: 'inbound_address_check_rate_limited' })
+      expect(JSON.stringify(await (await ask(`gone-4@${domain}`)).json())).not.toMatch(/gone|acme/)
+
+      const stillValid = await ask(`acme+x@${domain}`)
+      expect(stillValid.status).toBe(200)
+      expect(await stillValid.json()).toEqual({ accept: true })
     })
 
     it.each([

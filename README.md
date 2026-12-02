@@ -69,7 +69,9 @@ are outside the session surface and accept only an HMAC over the raw body and a 
 five minutes (`X-MailFlow-Timestamp`, `X-MailFlow-Signature`):
 
 - `POST /internal/inbound-email/v1/address-check` → `{ "accept": boolean }`, nothing else; one
-  directory lookup per call and a shared budget of `INBOUND_ADDRESS_CHECKS_PER_MINUTE`.
+  directory lookup per call. Only rejections spend a shared budget of
+  `INBOUND_ADDRESS_CHECKS_PER_MINUTE`; once it is spent, unknown addresses get `429` (the Worker
+  answers the sender with a temporary failure) while valid recipients are always accepted.
 - `POST /internal/inbound-email/v1/messages` → `202`; only records the object in `mail.inbound_email`.
 
 The worker service processes the queue: it reads the object, parses it with `postal-mime`,

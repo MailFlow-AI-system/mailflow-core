@@ -86,7 +86,14 @@ export function createInboundEmailRoutes({
   )
 
   app.post(INBOUND_ROUTES.addressCheck, async (c) => {
-    const wait = await consumeBudget()
+    const request = addressCheckRequestSchema.safeParse(readJson(c.get('inboundBody')))
+    if (!request.success) return invalid(c)
+    const slug = parseInboundRecipient(request.data.recipient, domain)
+    // Always one directory lookup, whatever the address looks like.
+    const accept = Boolean((await resolveRecipient(slug ?? '')) && slug)
+    // Only rejections spend the budget, so a burst of unknown addresses can never delay mail
+    // for real recipients. The throttled answer carries no detail about the address.
+    const wait = accept ? 0 : await consumeBudget()
     if (wait) {
       c.header('Retry-After', String(wait))
       return problemDetailsResponse(c, {
@@ -96,13 +103,8 @@ export function createInboundEmailRoutes({
         detail: 'Too many address checks. Retry later.',
       })
     }
-    const request = addressCheckRequestSchema.safeParse(readJson(c.get('inboundBody')))
-    if (!request.success) return invalid(c)
-    const slug = parseInboundRecipient(request.data.recipient, domain)
-    // Always one directory lookup, so accepted and rejected answers share a timing class.
-    const recipient = await resolveRecipient(slug ?? '')
     c.header('Cache-Control', 'no-store')
-    return c.json({ accept: Boolean(slug && recipient) } satisfies AddressCheckResponse, 200)
+    return c.json({ accept } satisfies AddressCheckResponse, 200)
   })
 
   app.post(INBOUND_ROUTES.messages, async (c) => {
