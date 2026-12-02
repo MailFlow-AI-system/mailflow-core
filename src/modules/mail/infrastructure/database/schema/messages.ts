@@ -60,7 +60,8 @@ export const messages = mailSchema
       }),
       uniqueIndex('message_workspace_identity_idx').on(table.workspaceId, table.id),
       uniqueIndex('message_inbound_object_key_idx').on(table.inboundObjectKey),
-      index('message_workspace_internet_message_idx')
+      // One message per Message-ID in a workspace; the inbound insert conflicts on it.
+      uniqueIndex('message_workspace_internet_message_idx')
         .on(table.workspaceId, table.internetMessageId)
         .where(sql`${table.internetMessageId} is not null`),
       index('message_workspace_thread_idx')

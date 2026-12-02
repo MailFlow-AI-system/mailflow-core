@@ -156,36 +156,15 @@ export function createInboundEmailRepository(pool: InboundPool) {
 
     /**
      * Persists the message, its attachments and the job result in one workspace transaction.
-     * The deterministic message id and the unique object key make a repeated delivery a no-op.
+     * A repeated object or a Message-ID already stored in the workspace is a no-op that points
+     * the job at the existing message.
      */
     store: async (job: InboundJob, record: InboundMessageRecord) => {
       const { recipient, parsed } = record
       try {
         return await inWorkspaceTransaction(pool, recipient.workspaceId, async (client) => {
           await client.query(enableProcessor)
-          const threadId = await resolveThread(client, recipient.workspaceId, parsed.references)
-          const inserted = await client.query(
-            `insert into mail.message (workspace_id, id, sender_name, sender_email, "to", cc, bcc,
-              html, subject, body, received_at, thread_id, internet_message_id, inbound_object_key)
-            values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, '[]'::jsonb, $7, $8, $9, $10, $11, $12, $13)
-            on conflict do nothing returning id`,
-            [
-              recipient.workspaceId,
-              record.messageId,
-              parsed.senderName,
-              parsed.senderEmail,
-              JSON.stringify(parsed.to),
-              JSON.stringify(parsed.cc),
-              parsed.html,
-              parsed.subject,
-              parsed.text,
-              record.receivedAt,
-              threadId ?? record.messageId,
-              parsed.internetMessageId,
-              job.objectKey,
-            ],
-          )
-          const created = inserted.rowCount === 1
+          const { id: messageId, created } = await insertMessage(client, job.objectKey, record)
           if (created)
             for (const attachment of record.attachments) {
               await client.query(
@@ -211,7 +190,7 @@ export function createInboundEmailRepository(pool: InboundPool) {
                 [
                   recipient.workspaceId,
                   recipient.ownerId,
-                  record.messageId,
+                  messageId,
                   attachment.id,
                   attachment.position,
                   attachment.contentId,
@@ -228,7 +207,7 @@ export function createInboundEmailRepository(pool: InboundPool) {
               job.id,
               job.leaseToken,
               recipient.workspaceId,
-              record.messageId,
+              messageId,
               parsed.internetMessageId,
               parsed.droppedAttachments,
               parsed.bodyTruncated,
@@ -263,6 +242,50 @@ export function createInboundEmailRepository(pool: InboundPool) {
         return result.rows[0]?.state ?? 'lost'
       }),
   }
+}
+
+/**
+ * Returns the stored message id and whether this call created it. The raw object key and the per-workspace Message-ID are both
+ * unique: the same email delivered to two addresses of a workspace is stored once, and a later
+ * message reusing a stored Message-ID is dropped instead of replacing or re-threading it.
+ */
+async function insertMessage(client: MailClient, objectKey: string, record: InboundMessageRecord) {
+  const { recipient, parsed } = record
+  const previous = await client.query<{ id: string }>(
+    'select id from mail.message where workspace_id = $1 and inbound_object_key = $2',
+    [recipient.workspaceId, objectKey],
+  )
+  if (previous.rows[0]) return { id: previous.rows[0].id, created: false }
+  const threadId = await resolveThread(client, recipient.workspaceId, parsed.references)
+  const inserted = await client.query<{ id: string }>(
+    `insert into mail.message (workspace_id, id, sender_name, sender_email, "to", cc, bcc,
+      html, subject, body, received_at, thread_id, internet_message_id, inbound_object_key)
+    values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, '[]'::jsonb, $7, $8, $9, $10, $11, $12, $13)
+    on conflict (workspace_id, internet_message_id) where internet_message_id is not null
+    do nothing returning id`,
+    [
+      recipient.workspaceId,
+      record.messageId,
+      parsed.senderName,
+      parsed.senderEmail,
+      JSON.stringify(parsed.to),
+      JSON.stringify(parsed.cc),
+      parsed.html,
+      parsed.subject,
+      parsed.text,
+      record.receivedAt,
+      threadId ?? record.messageId,
+      parsed.internetMessageId,
+      objectKey,
+    ],
+  )
+  if (inserted.rows[0]) return { id: inserted.rows[0].id, created: true }
+  const existing = await client.query<{ id: string }>(
+    'select id from mail.message where workspace_id = $1 and internet_message_id = $2',
+    [recipient.workspaceId, parsed.internetMessageId],
+  )
+  if (!existing.rows[0]) throw new Error('Conflicting inbound message is not visible')
+  return { id: existing.rows[0].id, created: false }
 }
 
 /**

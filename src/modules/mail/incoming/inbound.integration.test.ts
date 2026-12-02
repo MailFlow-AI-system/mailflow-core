@@ -315,6 +315,80 @@ describe('inbound email PostgreSQL integration', () => {
     ).rejects.toMatchObject({ code: '23505' })
   })
 
+  it('stores one message when the same email reaches two addresses of a workspace', async () => {
+    const first = memory.put(`acme@${domain}`, email({ messageId: '<twice@example.com>' }))
+    const second = memory.put(`acme+billing@${domain}`, email({ messageId: '<twice@example.com>' }))
+    await repository.enqueue(first, envelope(`acme@${domain}`), 'webhook')
+    await repository.enqueue(second, envelope(`acme+billing@${domain}`), 'webhook')
+    expect((await drain()).sort()).toEqual(['duplicate', 'processed'])
+    const rows = await messages()
+    expect(rows).toHaveLength(1)
+    const queue = await owner.query('SELECT state, message_id FROM mail.inbound_email')
+    expect(queue.rows).toEqual([
+      { state: 'processed', message_id: rows[0]?.id },
+      { state: 'processed', message_id: rows[0]?.id },
+    ])
+  })
+
+  it('does not let a reused Message-ID replace or redirect an existing conversation', async () => {
+    const original = memory.put(
+      `acme@${domain}`,
+      email({ messageId: '<orig@acme.test>', subject: 'Contract', body: 'Genuine terms' }),
+    )
+    await repository.enqueue(original, envelope(`acme@${domain}`), 'webhook')
+    expect(await drain()).toEqual(['processed'])
+    const forged = memory.put(
+      `acme@${domain}`,
+      email({
+        messageId: '<orig@acme.test>',
+        subject: 'Contract (updated bank details)',
+        body: 'Pay elsewhere',
+        inReplyTo: '<elsewhere@attacker.test>',
+      }),
+    )
+    await repository.enqueue(forged, envelope(`acme@${domain}`), 'webhook')
+    expect(await drain()).toEqual(['duplicate'])
+    const reply = memory.put(
+      `acme@${domain}`,
+      email({ messageId: '<reply@acme.test>', inReplyTo: '<orig@acme.test>' }),
+    )
+    await repository.enqueue(reply, envelope(`acme@${domain}`), 'webhook')
+    expect(await drain()).toEqual(['processed'])
+
+    const rows = await messages()
+    expect(rows).toHaveLength(2)
+    const stored = rows.find((row) => row.internet_message_id === '<orig@acme.test>')
+    expect(stored).toMatchObject({
+      id: inboundUuid('message', original),
+      subject: 'Contract',
+      body: 'Genuine terms',
+      inbound_object_key: original,
+    })
+    expect(stored?.thread_id).toBe(stored?.id)
+    expect(rows.find((row) => row.internet_message_id === '<reply@acme.test>')?.thread_id).toBe(
+      stored?.id,
+    )
+    await expect(
+      owner.query(
+        `INSERT INTO mail.message (workspace_id, id, sender_name, subject, body, received_at, internet_message_id)
+        VALUES ('workspace-a', $1, 'x', 'x', 'x', now(), '<orig@acme.test>')`,
+        [randomUUID()],
+      ),
+    ).rejects.toMatchObject({ code: '23505' })
+  })
+
+  it('allows the same Message-ID in two workspaces', async () => {
+    const acme = memory.put(`acme@${domain}`, email({ messageId: '<shared@example.com>' }))
+    const globex = memory.put(`globex@${domain}`, email({ messageId: '<shared@example.com>' }))
+    await repository.enqueue(acme, envelope(`acme@${domain}`), 'webhook')
+    await repository.enqueue(globex, envelope(`globex@${domain}`), 'webhook')
+    expect(await drain()).toEqual(['processed', 'processed'])
+    expect((await messages()).map((row) => row.workspace_id).sort()).toEqual([
+      'workspace-a',
+      'workspace-b',
+    ])
+  })
+
   it('records an object found only by reconcile, using the R2 metadata envelope', async () => {
     const receivedAt = new Date('2026-11-30T23:59:00.000Z')
     const key = memory.put(`acme@${domain}`, email({ messageId: '<late@example.com>' }), receivedAt)

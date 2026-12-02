@@ -1,5 +1,5 @@
 {
-  "id": "2c3fe655-5d92-4cec-8ab7-a4d2c5c065ba",
+  "id": "aa92d4c1-5436-4b5e-9f3d-934e5d92751c",
   "prevId": "e04fb1d9-8c13-4b80-9d2c-362390b9782b",
   "version": "7",
   "dialect": "postgresql",
@@ -1466,7 +1466,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": false,
+          "isUnique": true,
           "where": "\"mail\".\"message\".\"internet_message_id\" is not null",
           "concurrently": false,
           "method": "btree",

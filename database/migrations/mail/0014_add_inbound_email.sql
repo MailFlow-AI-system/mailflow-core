@@ -36,7 +36,7 @@ ALTER TABLE "mail"."message" ADD COLUMN "inbound_object_key" text;--> statement-
 CREATE UNIQUE INDEX "inbound_email_object_key_idx" ON "mail"."inbound_email" USING btree ("object_key");--> statement-breakpoint
 CREATE INDEX "inbound_email_ready_idx" ON "mail"."inbound_email" USING btree ("available_at","id") WHERE "mail"."inbound_email"."state" in ('pending', 'leased');--> statement-breakpoint
 CREATE UNIQUE INDEX "message_inbound_object_key_idx" ON "mail"."message" USING btree ("inbound_object_key");--> statement-breakpoint
-CREATE INDEX "message_workspace_internet_message_idx" ON "mail"."message" USING btree ("workspace_id","internet_message_id") WHERE "mail"."message"."internet_message_id" is not null;--> statement-breakpoint
+CREATE UNIQUE INDEX "message_workspace_internet_message_idx" ON "mail"."message" USING btree ("workspace_id","internet_message_id") WHERE "mail"."message"."internet_message_id" is not null;--> statement-breakpoint
 CREATE INDEX "message_workspace_thread_idx" ON "mail"."message" USING btree ("workspace_id","thread_id") WHERE "mail"."message"."thread_id" is not null;--> statement-breakpoint
 CREATE POLICY "inbound_email_processor" ON "mail"."inbound_email" AS PERMISSIVE FOR ALL TO public USING (current_setting('mailflow.inbound_email', true) = 'enabled') WITH CHECK (current_setting('mailflow.inbound_email', true) = 'enabled');--> statement-breakpoint
 ALTER TABLE "mail"."inbound_email" FORCE ROW LEVEL SECURITY;

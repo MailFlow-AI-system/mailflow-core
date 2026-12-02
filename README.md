@@ -87,7 +87,9 @@ transient for its first 15 minutes and permanent afterwards. Every
 `INBOUND_RECONCILE_INTERVAL_SECONDS` the worker lists the last `INBOUND_RECONCILE_LOOKBACK_DAYS` of
 `inbound/`, enqueues objects the webhook missed and gives transient failures a new 24 hour window
 (with the default two-day lookback, at most once). The R2 object key is unique in the queue and on
-the message, so the webhook, reconcile and retries yield one message. To replay any failed job by
+the message, so the webhook, reconcile and retries yield one message. The Message-ID is unique per
+workspace: the same email sent to two addresses of a workspace is stored once, and a later message
+that reuses a stored Message-ID is dropped rather than replacing or re-threading the original. To replay any failed job by
 hand, set its `state` to `pending`, `attempts` to `0` and `first_attempt_at` to null.
 
 Limits: raw messages above `INBOUND_MAX_RAW_BYTES` are rejected by the Worker (and fail at the
