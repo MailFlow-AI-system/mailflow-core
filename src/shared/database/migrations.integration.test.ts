@@ -90,6 +90,7 @@ describeIntegration('PostgreSQL migrations', { timeout: 30_000 }, () => {
         { table_schema: 'mail', table_name: 'attachment' },
         { table_schema: 'mail', table_name: 'draft' },
         { table_schema: 'mail', table_name: 'draft_attachment' },
+        { table_schema: 'mail', table_name: 'inbound_email' },
         { table_schema: 'mail', table_name: 'inbox_message_attachment' },
         { table_schema: 'mail', table_name: 'label' },
         { table_schema: 'mail', table_name: 'message' },

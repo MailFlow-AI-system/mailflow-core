@@ -37,6 +37,11 @@ export const messages = mailSchema
       trashedBy: text('trashed_by'),
       spamAt: timestamp('spam_at', { withTimezone: true, precision: 3 }),
       spamBy: text('spam_by'),
+      // Received mail only. The thread is resolved inside the workspace; a root uses its own id.
+      threadId: uuid('thread_id'),
+      internetMessageId: text('internet_message_id'),
+      // Dedupe key for received mail: one raw R2 object produces at most one message.
+      inboundObjectKey: text('inbound_object_key'),
     },
     (table) => [
       check('message_workspace_required', sql`${table.workspaceId} is not null`),
@@ -54,6 +59,13 @@ export const messages = mailSchema
         withCheck: sql`${table.workspaceId} = nullif(current_setting('mailflow.workspace_id', true), '')`,
       }),
       uniqueIndex('message_workspace_identity_idx').on(table.workspaceId, table.id),
+      uniqueIndex('message_inbound_object_key_idx').on(table.inboundObjectKey),
+      index('message_workspace_internet_message_idx')
+        .on(table.workspaceId, table.internetMessageId)
+        .where(sql`${table.internetMessageId} is not null`),
+      index('message_workspace_thread_idx')
+        .on(table.workspaceId, table.threadId)
+        .where(sql`${table.threadId} is not null`),
       index('message_workspace_received_at_id_idx').on(
         table.workspaceId,
         table.receivedAt.desc(),
