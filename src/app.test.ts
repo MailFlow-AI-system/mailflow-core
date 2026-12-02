@@ -105,6 +105,27 @@ describe('application', () => {
     expect((await app.request('/api/v1/mail/messages')).status).toBe(401)
   })
 
+  it('mounts the signed inbound email routes only when inbound email is enabled', async () => {
+    const path = '/internal/inbound-email/v1/address-check'
+    const request = { method: 'POST', body: JSON.stringify({ recipient: 'acme@inbox.test' }) }
+    expect((await createTestApp().request(path, request)).status).toBe(404)
+    const enabled = createTestApp(
+      {},
+      {
+        inboundEmail: {
+          secret: 'app-test-inbound-secret-0123456789abcdef',
+          domain: 'inbox.mailflow-ai.online',
+          resolveRecipient: vi.fn(async () => null),
+          consumeBudget: vi.fn(async () => 0),
+          enqueue: vi.fn(async () => 'queued' as const),
+        },
+      },
+    )
+    const unsigned = await enabled.request(path, request)
+    expect(unsigned.status).toBe(401)
+    expect(await unsigned.json()).toMatchObject({ code: 'invalid_signature' })
+  })
+
   it('returns RFC 9457 problem details for an unknown route', async () => {
     const app = createTestApp()
 

@@ -42,11 +42,8 @@ export function loadStorageConfig(environment: Record<string, string | undefined
     },
   }
 }
-export function createObjectStorage(
-  environment: Record<string, string | undefined>,
-): ObjectStorage {
-  const config = loadStorageConfig(environment)
-  const client = new S3Client({
+export function createStorageClient(config: ReturnType<typeof loadStorageConfig>) {
+  return new S3Client({
     endpoint: config.endpoint,
     region: 'auto',
     credentials: config.credentials,
@@ -60,6 +57,13 @@ export function createObjectStorage(
       throwOnRequestTimeout: true,
     }),
   })
+}
+
+export function createObjectStorage(
+  environment: Record<string, string | undefined>,
+): ObjectStorage {
+  const config = loadStorageConfig(environment)
+  const client = createStorageClient(config)
   const expiresIn = 300
   return {
     async listOldFinalKeys(cursor) {

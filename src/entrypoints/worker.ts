@@ -1,4 +1,14 @@
-import { startIdentityWorkspaceWorker } from '#modules/identityWorkspace'
+import {
+  assertInboundRecipientDatabaseRole,
+  createInboundRecipientResolver,
+  startIdentityWorkspaceWorker,
+} from '#modules/identityWorkspace'
+import {
+  assertMailDatabaseRole,
+  createInboundObjectStorage,
+  loadInboundEmailConfig,
+  startInboundEmailRuntime,
+} from '#modules/mail'
 import { loadConfig } from '#shared/config/env'
 import { createDatabase } from '#shared/database/client'
 import { createLogger, shutdownLogger } from '#shared/logging/logger'
@@ -7,6 +17,8 @@ import { createWorkerLifecycleMetrics } from '#shared/observability/workerMetric
 import { waitForShutdown } from '#shared/runtime/waitForShutdown'
 
 const config = loadConfig(process.env)
+// Fails before any connection when inbound email is enabled but misconfigured.
+const inboundEmail = loadInboundEmailConfig(process.env)
 const telemetry = await startObservability(config, 'mailflow-core-worker')
 const logger = createLogger(config, telemetry.serviceName)
 const database = createDatabase(config.databaseUrl, logger)
@@ -24,8 +36,37 @@ const delivery = await startIdentityWorkspaceWorker({
   },
 })
 
+let inbound: { completion: Promise<void> } | undefined
+if (inboundEmail.enabled) {
+  await assertMailDatabaseRole(database.pool)
+  await assertInboundRecipientDatabaseRole(database.pool)
+  inbound = startInboundEmailRuntime({
+    config: inboundEmail,
+    pool: database.pool,
+    storage: createInboundObjectStorage(process.env),
+    resolveRecipient: createInboundRecipientResolver(database.pool),
+    signal: controller.signal,
+    // Logs carry ids, outcomes and failure codes only; never addresses, subjects or bodies.
+    report: ({ outcome, jobId, attempt, failure }) => {
+      if (outcome === 'idle') return
+      const fields = { operation: 'inbound-email', outcome, inboundId: jobId, attempt, failure }
+      if (outcome === 'failed') logger.error(fields, 'Inbound email failed')
+      else if (outcome === 'retry' || outcome === 'lost')
+        logger.warn(fields, 'Inbound email will be retried')
+      else logger.info(fields, 'Inbound email processed')
+    },
+    reportReconcile: (summary) => {
+      if (summary) logger.info({ operation: 'inbound-reconcile', ...summary }, 'Inbound reconcile')
+      else logger.error({ operation: 'inbound-reconcile' }, 'Inbound reconcile failed')
+    },
+  })
+}
+
 workerMetrics.started()
-logger.info({ onboardingDelivery: delivery.enabled }, 'Worker started')
+logger.info(
+  { onboardingDelivery: delivery.enabled, inboundEmail: inboundEmail.enabled },
+  'Worker started',
+)
 
 const signal = await waitForShutdown()
 logger.info({ signal }, 'Worker shutdown started')
@@ -33,6 +74,7 @@ logger.info({ signal }, 'Worker shutdown started')
 try {
   controller.abort()
   await delivery.completion
+  await inbound?.completion
   await database.pool.end()
 } finally {
   workerMetrics.stopped()

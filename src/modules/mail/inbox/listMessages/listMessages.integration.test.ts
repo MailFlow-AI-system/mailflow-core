@@ -446,6 +446,9 @@ describe('Workspace Inbox PostgreSQL integration', () => {
       trashedBy: null,
       spamAt: null,
       spamBy: null,
+      threadId: null,
+      internetMessageId: null,
+      inboundObjectKey: null,
     }
     for (const original of fixtures) {
       expect(stored.find((message) => message.id === original.id)).toEqual({

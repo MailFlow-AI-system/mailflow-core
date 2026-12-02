@@ -3,6 +3,7 @@ import type { IdentityWorkspaceRuntime } from '#modules/identityWorkspace'
 import type {
   AttachmentService,
   DraftRepository,
+  InboundEmailRouteDependencies,
   LabelRepository,
   MailMessageRepository,
   OutgoingMail,
@@ -19,5 +20,7 @@ export type AppDependencies = IdentityWorkspaceRuntime & {
   mailRepository?: MailMessageRepository
   outgoingMail?: OutgoingMail
   attachments?: AttachmentService
+  /** Machine-to-machine inbound email routes; mounted only when inbound email is enabled. */
+  inboundEmail?: InboundEmailRouteDependencies
   observability?: Observability
 }

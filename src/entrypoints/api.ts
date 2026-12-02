@@ -1,5 +1,10 @@
 import { serve } from '@hono/node-server'
-import { createIdentityWorkspaceRuntime } from '#modules/identityWorkspace'
+import {
+  assertInboundRecipientDatabaseRole,
+  createIdentityWorkspaceRuntime,
+  createInboundRecipientResolver,
+  createRequestBudget,
+} from '#modules/identityWorkspace'
 import {
   assertMailDatabaseRole,
   cleanupAttachments,
@@ -7,11 +12,13 @@ import {
   createAttachmentRepository,
   createAttachmentService,
   createDraftRepository,
+  createInboundEmailRepository,
   createLabelRepository,
   createMailMessageRepository,
   createObjectStorage,
   createOutgoingRepository,
   createResendDelivery,
+  loadInboundEmailConfig,
   startAttachmentCleanupScheduler,
 } from '#modules/mail'
 import { loadConfig } from '#shared/config/env'
@@ -22,6 +29,8 @@ import { waitForShutdown } from '#shared/runtime/waitForShutdown'
 import { createApp } from '../app.js'
 
 const config = loadConfig(process.env)
+// Fails before any connection when inbound email is enabled but misconfigured.
+const inboundEmail = loadInboundEmailConfig(process.env)
 const telemetry = await startObservability(config, 'mailflow-core-api')
 const logger = createLogger(config, telemetry.serviceName)
 const database = createDatabase(config.databaseUrl, logger)
@@ -32,7 +41,9 @@ const identityWorkspace = await createIdentityWorkspaceRuntime({
   reportEmailDeliveryFailure: (operation) =>
     logger.error({ operation }, 'Account email delivery failed'),
 })
-if (identityWorkspace.workspaces) await assertMailDatabaseRole(database.pool)
+if (identityWorkspace.workspaces || inboundEmail.enabled)
+  await assertMailDatabaseRole(database.pool)
+if (inboundEmail.enabled) await assertInboundRecipientDatabaseRole(database.pool)
 const attachmentRepository = createAttachmentRepository(database.database)
 const objectStorage = createObjectStorage(process.env)
 const attachments = createAttachmentService({
@@ -58,6 +69,21 @@ const app = createApp({
     ...(process.env.RESEND_FROM_EMAIL ? { senderEmail: process.env.RESEND_FROM_EMAIL } : {}),
     resolveAttachments: attachments.resolveReferences,
   },
+  ...(inboundEmail.enabled
+    ? {
+        inboundEmail: {
+          secret: inboundEmail.webhookSecret,
+          domain: inboundEmail.domain,
+          resolveRecipient: createInboundRecipientResolver(database.pool),
+          consumeBudget: createRequestBudget(
+            database.pool,
+            'inbound-email:address-check',
+            inboundEmail.addressChecksPerMinute,
+          ),
+          enqueue: createInboundEmailRepository(database.pool).enqueue,
+        },
+      }
+    : {}),
 })
 
 const server = serve({
@@ -66,7 +92,10 @@ const server = serve({
   port: config.port,
 })
 
-logger.info({ host: config.host, port: config.port }, 'API started')
+logger.info(
+  { host: config.host, port: config.port, inboundEmail: inboundEmail.enabled },
+  'API started',
+)
 const stopAttachmentCleanup = startAttachmentCleanupScheduler({
   cleanupBatch: async () => {
     await outgoingRepository.cleanupAbandoned()
