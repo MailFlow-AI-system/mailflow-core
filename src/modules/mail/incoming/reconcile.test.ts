@@ -42,15 +42,30 @@ describe('inbound reconcile', () => {
     expect(summary).toEqual({ scanned: 3, queued: 0, requeued: 0 })
   })
 
-  it('stops paging a day after the page budget', async () => {
+  it('stops paging a day after the page budget and reports the unfinished prefix', async () => {
     const listRawKeys = vi.fn(async () => ({ keys: [], nextCursor: 'more' }))
+    const onPageLimit = vi.fn()
     await reconcileInboundObjects({
       storage: { listRawKeys },
       enqueueMissing: async () => ({ queued: 0, requeued: 0 }),
       lookbackDays: 1,
       now: new Date('2026-12-01T00:00:00.000Z'),
       maxPagesPerDay: 3,
+      onPageLimit,
     })
     expect(listRawKeys).toHaveBeenCalledTimes(3)
+    expect(onPageLimit).toHaveBeenCalledExactlyOnceWith('inbound/2026/12/01/')
+  })
+
+  it('does not report the page limit when a day fits in its budget', async () => {
+    const onPageLimit = vi.fn()
+    await reconcileInboundObjects({
+      storage: { listRawKeys: async () => ({ keys: [] }) },
+      enqueueMissing: async () => ({ queued: 0, requeued: 0 }),
+      lookbackDays: 2,
+      maxPagesPerDay: 1,
+      onPageLimit,
+    })
+    expect(onPageLimit).not.toHaveBeenCalled()
   })
 })

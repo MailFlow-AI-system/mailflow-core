@@ -18,6 +18,7 @@ export function startInboundEmailRuntime({
   signal,
   report,
   reportReconcile,
+  reportReconcilePageLimit,
 }: {
   config: EnabledInboundEmailConfig
   pool: InboundPool
@@ -26,6 +27,7 @@ export function startInboundEmailRuntime({
   signal: AbortSignal
   report: (result: InboundDispatchResult) => void
   reportReconcile: (summary: ReconcileSummary | null) => void
+  reportReconcilePageLimit: (prefix: string) => void
 }) {
   const repository = createInboundEmailRepository(pool)
   return startInboundEmailWorker({
@@ -41,6 +43,7 @@ export function startInboundEmailRuntime({
         storage,
         enqueueMissing: repository.enqueueMissing,
         lookbackDays: config.reconcileLookbackDays,
+        onPageLimit: reportReconcilePageLimit,
       }),
     reconcileIntervalMs: config.reconcileIntervalMs,
     signal,

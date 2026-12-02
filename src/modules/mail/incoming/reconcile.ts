@@ -16,12 +16,15 @@ export async function reconcileInboundObjects({
   lookbackDays,
   now = new Date(),
   maxPagesPerDay = 20,
+  onPageLimit = () => {},
 }: {
   storage: Pick<InboundObjectStorage, 'listRawKeys'>
   enqueueMissing: (objectKeys: string[]) => Promise<{ queued: number; requeued: number }>
   lookbackDays: number
   now?: Date
   maxPagesPerDay?: number
+  /** Called with a day prefix whose listing stopped at the page budget; later keys wait. */
+  onPageLimit?: (prefix: string) => void
 }): Promise<ReconcileSummary> {
   const summary = { scanned: 0, queued: 0, requeued: 0 }
   for (let day = 0; day < lookbackDays; day++) {
@@ -39,6 +42,7 @@ export async function reconcileInboundObjects({
       cursor = result.nextCursor
       if (!cursor) break
     }
+    if (cursor) onPageLimit(prefix)
   }
   return summary
 }

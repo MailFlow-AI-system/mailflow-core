@@ -59,6 +59,11 @@ if (inboundEmail.enabled) {
       if (summary) logger.info({ operation: 'inbound-reconcile', ...summary }, 'Inbound reconcile')
       else logger.error({ operation: 'inbound-reconcile' }, 'Inbound reconcile failed')
     },
+    reportReconcilePageLimit: (prefix) =>
+      logger.warn(
+        { operation: 'inbound-reconcile', prefix },
+        'Inbound reconcile stopped at its page limit; remaining keys wait for the next run',
+      ),
   })
 }
 
