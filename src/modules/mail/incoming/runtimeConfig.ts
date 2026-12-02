@@ -1,0 +1,69 @@
+import { z } from 'zod'
+import type { InboundEmailConfig } from './types.js'
+
+/** Cloudflare Email Routing accepts at most 25 MiB per message. */
+export const MAX_INBOUND_RAW_BYTES = 25 * 1024 * 1024
+/** Bounded by the mail.attachment size check. */
+export const MAX_INBOUND_ATTACHMENT_BYTES = 10_000_000
+
+const flag = z.enum(['true', 'false']).default('false')
+const integer = (minimum: number, maximum: number, fallback: number) =>
+  z
+    .string()
+    .regex(/^[0-9]+$/)
+    .transform(Number)
+    .pipe(z.number().int().min(minimum).max(maximum))
+    .optional()
+    .transform((value) => value ?? fallback)
+
+const hostname =
+  /^(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+
+const enabledSchema = z.object({
+  INBOUND_WEBHOOK_SECRET: z
+    .string()
+    .min(32)
+    .refine((value) => !/replace|change-?me|example/i.test(value)),
+  INBOUND_EMAIL_DOMAIN: z
+    .string()
+    .transform((value) => value.toLowerCase())
+    .pipe(z.string().regex(hostname)),
+  INBOUND_MAX_RAW_BYTES: integer(1024, MAX_INBOUND_RAW_BYTES, MAX_INBOUND_RAW_BYTES),
+  INBOUND_MAX_ATTACHMENTS: integer(0, 100, 20),
+  INBOUND_MAX_ATTACHMENT_BYTES: integer(1, MAX_INBOUND_ATTACHMENT_BYTES, 10_000_000),
+  INBOUND_ADDRESS_CHECKS_PER_MINUTE: integer(1, 100_000, 600),
+  INBOUND_RECONCILE_INTERVAL_SECONDS: integer(60, 86_400, 600),
+  INBOUND_RECONCILE_LOOKBACK_DAYS: integer(1, 31, 2),
+})
+
+/**
+ * Inbound email is dark by default. Once enabled, the API and the worker refuse to start
+ * unless every required variable is present and valid; there are no default secrets.
+ */
+export function loadInboundEmailConfig(
+  environment: Record<string, string | undefined>,
+): InboundEmailConfig {
+  const enabled = flag.safeParse(environment.INBOUND_EMAIL_ENABLED)
+  if (!enabled.success) throw new Error('INBOUND_EMAIL_ENABLED must be true or false')
+  if (enabled.data !== 'true') return { enabled: false }
+  const parsed = enabledSchema.safeParse(environment)
+  if (!parsed.success) {
+    // Only variable names are reported; values (including the secret) never reach logs.
+    const names = [...new Set(parsed.error.issues.map((issue) => String(issue.path[0])))]
+    throw new Error(`Invalid inbound email configuration: ${names.sort().join(', ')}`)
+  }
+  const config = parsed.data
+  return {
+    enabled: true,
+    webhookSecret: config.INBOUND_WEBHOOK_SECRET,
+    domain: config.INBOUND_EMAIL_DOMAIN,
+    limits: {
+      maxRawBytes: config.INBOUND_MAX_RAW_BYTES,
+      maxAttachmentCount: config.INBOUND_MAX_ATTACHMENTS,
+      maxAttachmentBytes: config.INBOUND_MAX_ATTACHMENT_BYTES,
+    },
+    addressChecksPerMinute: config.INBOUND_ADDRESS_CHECKS_PER_MINUTE,
+    reconcileIntervalMs: config.INBOUND_RECONCILE_INTERVAL_SECONDS * 1000,
+    reconcileLookbackDays: config.INBOUND_RECONCILE_LOOKBACK_DAYS,
+  }
+}

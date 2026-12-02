@@ -1,0 +1,33 @@
+{
+  "scheme": "HMAC-SHA256 over `${timestamp}.` followed by the raw request body bytes; header value `v1=<lowercase hex>`",
+  "cases": [
+    {
+      "name": "address check",
+      "secret": "test-vector-secret-not-for-production-0001",
+      "timestamp": "1796169600",
+      "body": "{\"recipient\":\"acme@inbox-dev.mailflow-ai.online\"}",
+      "signature": "v1=3da65e9c15e1e17174e643adff1211c47a22328ace8b22265cbfa6d5799f5160"
+    },
+    {
+      "name": "webhook",
+      "secret": "test-vector-secret-not-for-production-0001",
+      "timestamp": "1796169660",
+      "body": "{\"objectKey\":\"inbound/2026/12/01/0b6f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d.eml\",\"envelopeFrom\":\"sender@example.com\",\"envelopeTo\":\"acme@inbox-dev.mailflow-ai.online\",\"receivedAt\":\"2026-12-01T10:01:00.000Z\",\"size\":2048}",
+      "signature": "v1=742392ffc0e124016d0ad9c042750a16b8ff7acbf5ab574ef0c0cdf4118d3345"
+    },
+    {
+      "name": "utf-8 body",
+      "secret": "another-vector-secret-with-enough-length-02",
+      "timestamp": "1796169720",
+      "body": "{\"recipient\":\"équipe@inbox.mailflow-ai.online\"}",
+      "signature": "v1=23f8abd8551afec7abbe642d9c5ce84a30347266d20c455460b9bb45564bfc91"
+    },
+    {
+      "name": "empty body",
+      "secret": "another-vector-secret-with-enough-length-02",
+      "timestamp": "1796169780",
+      "body": "",
+      "signature": "v1=c4c8aa68a91b542c6bb6ad2db9b0fba9fda973c25558b60915165d62b9e86e38"
+    }
+  ]
+}
