@@ -19,5 +19,6 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA identity_workspace, mail TO mailf
 GRANT EXECUTE ON FUNCTION identity_workspace.select_workspace_preference(text) TO mailflow_runtime;
 GRANT EXECUTE ON FUNCTION identity_workspace.issue_workspace_handoff(text, text) TO mailflow_runtime;
 GRANT EXECUTE ON FUNCTION identity_workspace.consume_workspace_handoff(text, text) TO mailflow_runtime;
+GRANT EXECUTE ON FUNCTION identity_workspace.resolve_inbound_recipient(text) TO mailflow_runtime;
 -- Repeat the grants after future migrations; do not grant membership in the schema-owner role.
 COMMIT;

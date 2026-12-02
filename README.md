@@ -60,6 +60,41 @@ Migrations `0012`/`0013` add the handoff table and its two `SECURITY DEFINER` fu
 applying them, grant `EXECUTE` on `issue_workspace_handoff(text, text)` and
 `consume_workspace_handoff(text, text)` to the runtime role; startup fails closed otherwise.
 
+## Inbound email
+
+Mail to `{workspace-slug}[+tag]@{INBOUND_EMAIL_DOMAIN}` is received by the Cloudflare Email Worker
+in [`workers/inbound-email`](workers/inbound-email/README.md), not by Resend (which stays send-only).
+The Worker stores the raw MIME in R2 under `inbound/` and calls two machine-to-machine routes that
+are outside the session surface and accept only an HMAC over the raw body and a timestamp within
+five minutes (`X-MailFlow-Timestamp`, `X-MailFlow-Signature`):
+
+- `POST /internal/inbound-email/v1/address-check` → `{ "accept": boolean }`, nothing else; one
+  directory lookup per call and a shared budget of `INBOUND_ADDRESS_CHECKS_PER_MINUTE`.
+- `POST /internal/inbound-email/v1/messages` → `202`; only records the object in `mail.inbound_email`.
+
+The worker service processes the queue: it reads the object, parses it with `postal-mime`,
+sanitizes HTML, stores attachments as clean files owned by the workspace owner, threads by
+`In-Reply-To`/`References` inside the recipient workspace only, and inserts the message so it
+appears in the existing Inbox API. Failures retry with exponential backoff (30 s up to 1 h) and
+end in `failed` after 8 attempts; unknown recipients and unparseable messages fail immediately.
+Every `INBOUND_RECONCILE_INTERVAL_SECONDS` it lists the last `INBOUND_RECONCILE_LOOKBACK_DAYS` of
+`inbound/` and enqueues objects the webhook missed. The R2 object key is unique in the queue and on
+the message, so the webhook, reconcile and retries yield one message. To replay a failed job, set
+its `state` back to `pending` and `attempts` to `0`.
+
+Limits: raw messages above `INBOUND_MAX_RAW_BYTES` are rejected by the Worker (and fail at the
+processor); attachments beyond `INBOUND_MAX_ATTACHMENTS` or above `INBOUND_MAX_ATTACHMENT_BYTES`
+are dropped and counted in `dropped_attachments`, and the message is kept.
+
+HTML is reduced to an allowlist before storage: no scripts, event handlers, forms, frames, SVG,
+MathML, `<style>` or CSS functions other than colors; links allow http, https and mailto only;
+images allow `cid:` and raster `data:` URLs. Remote images are not loaded: their URL moves to
+`data-remote-src` for a client to restore only after the user opts in.
+
+Rollout: apply Mail and Identity migrations `0014`, repeat the runtime role grants (including
+`EXECUTE` on `identity_workspace.resolve_inbound_recipient(text)`), set the variables in
+[.env.example](.env.example) on the API and worker services, then deploy the Worker.
+
 ## Local workspaces
 
 `bun run dev` hosts workspaces on `http://{slug}.localhost:3000`. The local runner verifies
