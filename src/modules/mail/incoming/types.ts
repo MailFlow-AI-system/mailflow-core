@@ -40,14 +40,6 @@ export type InboundEnvelope = {
   size: number | null
 }
 
-export type InboundNotification = {
-  objectKey: string
-  envelopeFrom: string
-  envelopeTo: string
-  receivedAt: string
-  size: number
-}
-
 export type InboundPool = Pick<Pool, 'connect'>
 export type InboundClient = PoolClient
 
