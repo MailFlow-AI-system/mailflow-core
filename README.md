@@ -75,7 +75,9 @@ five minutes (`X-MailFlow-Timestamp`, `X-MailFlow-Signature`):
 - `POST /internal/inbound-email/v1/messages` → `202`; only records the object in `mail.inbound_email`.
 
 The worker service processes the queue: it reads the object, parses it with `postal-mime`,
-sanitizes HTML, stores attachments as clean files owned by the workspace owner, threads by
+sanitizes HTML, stores attachments as clean files (stored under the workspace owner, readable by
+every workspace member with `mail.read` through the message detail, `inline` and `download`
+routes, never across workspaces), threads by
 `In-Reply-To`/`References` inside the recipient workspace only, and inserts the message so it
 appears in the existing Inbox API. Transient failures (storage, database, unexpected errors)
 retry with exponential backoff from 30 s, at most one hour apart, for 24 hours after the first

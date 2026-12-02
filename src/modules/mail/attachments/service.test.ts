@@ -26,6 +26,7 @@ function setup() {
     ),
     isAssociated: vi.fn(async () => false),
     isFinalKeyReferenced: vi.fn(async () => false),
+    getInboxAttachment: vi.fn(async () => null),
     claimExpired: vi.fn(async () => []),
     deleteClaimed: vi.fn(async () => true),
     claimCompletion: vi.fn(async (owner: MailContext, id: string, _token: string) =>

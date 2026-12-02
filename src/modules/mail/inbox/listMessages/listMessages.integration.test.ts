@@ -159,7 +159,7 @@ describe('Workspace Inbox PostgreSQL integration', () => {
     return (await response.json()) as ListMessagesResponse
   }
 
-  it('reads stored detail and limits attachment metadata to the current workspace and user', async () => {
+  it('reads stored detail and shares attachment metadata with workspace members only', async () => {
     const fixture = fixtures[0]
     if (!fixture) throw new Error('Missing fixture')
     const id = fixture.id
@@ -179,7 +179,9 @@ describe('Workspace Inbox PostgreSQL integration', () => {
       senderEmail: null,
       attachments: [{ id: attachmentId, contentId: 'photo' }],
     })
-    expect((await repository.findMessage?.('workspace-a', id, 'other'))?.attachments).toEqual([])
+    expect((await repository.findMessage?.('workspace-a', id, 'other'))?.attachments).toEqual([
+      expect.objectContaining({ id: attachmentId, contentId: 'photo' }),
+    ])
     expect(await repository.findMessage?.('workspace-b', id, 'user')).toBeNull()
     await owner.query('DELETE FROM mail.inbox_message_attachment WHERE attachment_id=$1', [
       attachmentId,

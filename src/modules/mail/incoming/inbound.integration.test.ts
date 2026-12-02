@@ -2,11 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { Hono } from 'hono'
 import { Pool } from 'pg'
 import pino from 'pino'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { resolveCapabilities } from '#modules/identityWorkspace'
 import { createApp } from '../../../app.js'
+import { createAttachmentModule } from '../attachments/route.js'
+import { createAttachmentService } from '../attachments/service.js'
+import type { ObjectStorage } from '../attachments/types.js'
+import type { MailContext } from '../context/types.js'
+import { createAttachmentRepository } from '../infrastructure/database/attachmentRepository.js'
 import { assertMailDatabaseRole } from '../infrastructure/database/databaseRole.js'
 import { createInboundEmailRepository } from '../infrastructure/database/inboundEmailRepository.js'
 import { createMailMessageRepository } from '../infrastructure/database/mailMessageRepository.js'
@@ -175,7 +181,8 @@ describe('inbound email PostgreSQL integration', () => {
     await owner.query(`GRANT USAGE ON SCHEMA mail TO "${role}";
       GRANT SELECT, INSERT, UPDATE, DELETE ON mail.message, mail.message_user_state,
         mail.attachment, mail.inbox_message_attachment, mail.inbound_email TO "${role}";
-      GRANT SELECT ON mail.label, mail.message_label TO "${role}"`)
+      GRANT SELECT ON mail.label, mail.message_label, mail.outgoing_email_attachment,
+        mail.draft_attachment TO "${role}"`)
     url.username = role
     url.password = 'inbound_test_local_only'
     pool = new Pool({ connectionString: url.href, max: 4 })
@@ -498,6 +505,141 @@ ${part('big.bin', 1_001)}${part('one.bin', 10, 'Content-ID: <one@x>')}${part('tw
     ])
     const [row] = await messages()
     expect(row?.body.endsWith('[Message truncated]')).toBe(true)
+  })
+
+  it('shows inbound attachments to every member of the recipient workspace and nobody else', async () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=',
+      'base64',
+    )
+    const key = memory.put(
+      `acme@${domain}`,
+      `From: sender@example.com
+To: acme@${domain}
+Subject: Shared files
+Message-ID: <shared@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: multipart/related; boundary="b2"
+
+--b2
+Content-Type: text/html; charset=utf-8
+
+<p>Logo <img src="cid:logo@example.com"></p>
+--b2
+Content-Type: image/png; name="logo.png"
+Content-ID: <logo@example.com>
+Content-Disposition: inline; filename="logo.png"
+Content-Transfer-Encoding: base64
+
+${png.toString('base64')}
+--b2--
+--b1
+Content-Type: application/octet-stream; name="notes.bin"
+Content-Disposition: attachment; filename="notes.bin"
+Content-Transfer-Encoding: base64
+
+${Buffer.from('shared notes').toString('base64')}
+--b1--
+`,
+    )
+    await repository.enqueue(key, envelope(`acme@${domain}`), 'webhook')
+    expect(await drain()).toEqual(['processed'])
+    const messageId = inboundUuid('message', key)
+    const logoId = inboundUuid('attachment', key, 0)
+    const notesId = inboundUuid('attachment', key, 1)
+
+    const view = createMailMessageRepository(pool)
+    for (const userId of ['owner-a', 'member-a']) {
+      const detail = await view.findMessage?.('workspace-a', messageId, userId)
+      expect(detail?.html).toContain('src="cid:logo@example.com"')
+      expect(detail?.attachments).toEqual([
+        {
+          id: logoId,
+          filename: 'logo.png',
+          contentType: 'image/png',
+          size: png.length,
+          contentId: 'logo@example.com',
+        },
+        {
+          id: notesId,
+          filename: 'notes.bin',
+          contentType: 'application/octet-stream',
+          size: 12,
+          contentId: null,
+        },
+      ])
+    }
+    expect(await view.findMessage?.('workspace-b', messageId, 'owner-b')).toBeNull()
+
+    const storage: ObjectStorage = {
+      read: async (objectKey) => {
+        const object = memory.objects.get(objectKey)
+        if (!object) throw new Error('missing object')
+        return Buffer.from(object.bytes)
+      },
+      listOldFinalKeys: async () => ({ keys: [] }),
+      presignPut: async () => {
+        throw new Error('not used')
+      },
+      copy: async () => {
+        throw new Error('not used')
+      },
+      delete: async () => {
+        throw new Error('not used')
+      },
+    }
+    const service = createAttachmentService({
+      repository: createAttachmentRepository(drizzle(pool)),
+      storage,
+    })
+    const files = new Hono<{ Variables: { mailContext: MailContext } }>()
+    files.use('*', async (c, next) => {
+      c.set('mailContext', {
+        workspaceId: c.req.header('x-test-workspace') ?? '',
+        userId: c.req.header('x-test-user') ?? '',
+      })
+      await next()
+    })
+    files.route(
+      '/',
+      createAttachmentModule(service, () => true),
+    )
+    const fetchAs = (workspaceId: string, userId: string, path: string) =>
+      files.request(path, { headers: { 'x-test-workspace': workspaceId, 'x-test-user': userId } })
+
+    for (const userId of ['owner-a', 'member-a']) {
+      const inline = await fetchAs(
+        'workspace-a',
+        userId,
+        `/api/v1/mail/attachments/${logoId}/inline`,
+      )
+      expect(inline.status).toBe(200)
+      expect(inline.headers.get('content-type')).toBe('image/png')
+      expect(Buffer.from(await inline.arrayBuffer()).equals(png)).toBe(true)
+      const download = await fetchAs(
+        'workspace-a',
+        userId,
+        `/api/v1/mail/attachments/${notesId}/download`,
+      )
+      expect(download.status).toBe(200)
+      expect(await download.text()).toBe('shared notes')
+      const metadata = await fetchAs('workspace-a', userId, `/api/v1/mail/attachments/${notesId}`)
+      expect(metadata.status).toBe(200)
+    }
+    for (const [workspaceId, userId] of [
+      ['workspace-b', 'owner-b'],
+      ['workspace-b', 'owner-a'],
+    ] as const) {
+      for (const path of [
+        `/api/v1/mail/attachments/${logoId}/inline`,
+        `/api/v1/mail/attachments/${notesId}/download`,
+        `/api/v1/mail/attachments/${notesId}`,
+      ])
+        expect((await fetchAs(workspaceId, userId, path)).status).toBe(404)
+    }
   })
 
   it('fails permanently for an unknown recipient without storing a message', async () => {
