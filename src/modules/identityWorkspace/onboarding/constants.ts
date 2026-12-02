@@ -23,6 +23,11 @@ export const RESERVED_WORKSPACE_SLUGS = new Set([
   'support',
   'status',
   'assets',
+  // Mailbox names reserved for inbound email (RFC 2142 and bounce senders).
+  'postmaster',
+  'abuse',
+  'hostmaster',
+  'mailer-daemon',
 ])
 
 export const VERIFICATION_LIFETIME_SECONDS = 5 * 60
