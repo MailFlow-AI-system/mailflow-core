@@ -22,7 +22,7 @@ describe('inbound email worker', () => {
     const report = vi.fn()
     const worker = startInboundEmailWorker({
       dispatch,
-      reconcile: async () => ({ scanned: 0, queued: 0 }),
+      reconcile: async () => ({ scanned: 0, queued: 0, requeued: 0 }),
       reconcileIntervalMs: 60_000,
       signal: controller.signal,
       report,
@@ -45,8 +45,8 @@ describe('inbound email worker', () => {
       let release: (() => void) | undefined
       const reconcile = vi.fn(
         () =>
-          new Promise<{ scanned: number; queued: number }>((resolve) => {
-            release = () => resolve({ scanned: 2, queued: 1 })
+          new Promise<{ scanned: number; queued: number; requeued: number }>((resolve) => {
+            release = () => resolve({ scanned: 2, queued: 1, requeued: 0 })
           }),
       )
       const reportReconcile = vi.fn()
@@ -65,7 +65,7 @@ describe('inbound email worker', () => {
       expect(reconcile).toHaveBeenCalledTimes(1)
       release?.()
       await vi.advanceTimersByTimeAsync(1_000)
-      expect(reportReconcile).toHaveBeenCalledWith({ scanned: 2, queued: 1 })
+      expect(reportReconcile).toHaveBeenCalledWith({ scanned: 2, queued: 1, requeued: 0 })
       expect(reconcile).toHaveBeenCalledTimes(2)
       release?.()
       controller.abort()

@@ -34,6 +34,8 @@ export const inboundEmails = mailSchema
       size: bigint('size', { mode: 'number' }),
       state: text('state').$type<InboundEmailState>().default('pending').notNull(),
       attempts: integer('attempts').default(0).notNull(),
+      // Start of the 24 hour retry window; reset when reconcile re-queues a transient failure.
+      firstAttemptAt: timestamp('first_attempt_at', { withTimezone: true, precision: 3 }),
       availableAt: timestamp('available_at', { withTimezone: true, precision: 3 })
         .defaultNow()
         .notNull(),
@@ -41,6 +43,7 @@ export const inboundEmails = mailSchema
       leaseUntil: timestamp('lease_until', { withTimezone: true, precision: 3 }),
       // A failure code only; never message content.
       lastError: text('last_error'),
+      failureKind: text('failure_kind').$type<'transient' | 'permanent'>(),
       workspaceId: text('workspace_id'),
       messageId: uuid('message_id'),
       internetMessageId: text('internet_message_id'),
@@ -69,6 +72,10 @@ export const inboundEmails = mailSchema
         sql`${table.objectKey} ~ '^inbound/[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]eml$'`,
       ),
       check('inbound_email_attempts_check', sql`${table.attempts} >= 0`),
+      check(
+        'inbound_email_failure_kind_check',
+        sql`${table.failureKind} is null or ${table.failureKind} in ('transient', 'permanent')`,
+      ),
       check(
         'inbound_email_lease_check',
         sql`(${table.state} = 'leased') = (${table.leaseToken} is not null and ${table.leaseUntil} is not null)`,

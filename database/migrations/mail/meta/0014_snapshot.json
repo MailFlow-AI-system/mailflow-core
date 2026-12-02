@@ -1,5 +1,5 @@
 {
-  "id": "52704462-c6a5-4fed-8764-68e1e94435e4",
+  "id": "2c3fe655-5d92-4cec-8ab7-a4d2c5c065ba",
   "prevId": "e04fb1d9-8c13-4b80-9d2c-362390b9782b",
   "version": "7",
   "dialect": "postgresql",
@@ -813,6 +813,12 @@
           "notNull": true,
           "default": 0
         },
+        "first_attempt_at": {
+          "name": "first_attempt_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "available_at": {
           "name": "available_at",
           "type": "timestamp (3) with time zone",
@@ -834,6 +840,12 @@
         },
         "last_error": {
           "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure_kind": {
+          "name": "failure_kind",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -953,6 +965,10 @@
         "inbound_email_attempts_check": {
           "name": "inbound_email_attempts_check",
           "value": "\"mail\".\"inbound_email\".\"attempts\" >= 0"
+        },
+        "inbound_email_failure_kind_check": {
+          "name": "inbound_email_failure_kind_check",
+          "value": "\"mail\".\"inbound_email\".\"failure_kind\" is null or \"mail\".\"inbound_email\".\"failure_kind\" in ('transient', 'permanent')"
         },
         "inbound_email_lease_check": {
           "name": "inbound_email_lease_check",

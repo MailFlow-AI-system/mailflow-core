@@ -1,8 +1,10 @@
 import type { MailClient } from '../../inbox/listMessages/types.js'
+import { INBOUND_RETRY_WINDOW_MS } from '../../incoming/retryPolicy.js'
 import type {
   InboundClient,
   InboundEnvelope,
   InboundFailureCode,
+  InboundFailureKind,
   InboundJob,
   InboundPool,
   InboundRecipient,
@@ -80,31 +82,41 @@ export function createInboundEmailRepository(pool: InboundPool) {
         return result.rowCount === 1 ? ('queued' as const) : ('duplicate' as const)
       }),
 
-    /** Records every key not seen before; returns how many were new. */
-    enqueueMissing: (objectKeys: string[]) =>
-      objectKeys.length === 0
-        ? Promise.resolve(0)
-        : inProcessorTransaction(async (client) => {
-            const result = await client.query(
-              `insert into mail.inbound_email (object_key, source)
-              select key, 'reconcile' from unnest($1::text[]) as key
-              on conflict (object_key) do nothing returning id`,
-              [objectKeys],
-            )
-            return result.rowCount ?? 0
-          }),
+    /**
+     * Records every key not seen before and re-queues rows that failed only for transient
+     * reasons (with a fresh retry window). Permanent failures stay failed.
+     */
+    enqueueMissing: async (objectKeys: string[]) => {
+      if (objectKeys.length === 0) return { queued: 0, requeued: 0 }
+      return inProcessorTransaction(async (client) => {
+        const result = await client.query<{ inserted: boolean }>(
+          `insert into mail.inbound_email (object_key, source)
+          select key, 'reconcile' from unnest($1::text[]) as key
+          on conflict (object_key) do update set state = 'pending', attempts = 0,
+            first_attempt_at = null, available_at = now(), failure_kind = null,
+            last_error = null, updated_at = now()
+          where mail.inbound_email.state = 'failed'
+            and mail.inbound_email.failure_kind = 'transient'
+          returning (xmax = 0) as inserted`,
+          [objectKeys],
+        )
+        const queued = result.rows.filter((row) => row.inserted).length
+        return { queued, requeued: result.rows.length - queued }
+      })
+    },
 
-    claim: (maxAttempts: number) =>
+    claim: () =>
       inProcessorTransaction(async (client) => {
-        // A worker that crashed during its last attempt leaves an expired lease behind.
+        // A message that crashes its worker never reaches fail(); stop it after the window.
         await client.query(
-          `update mail.inbound_email set state = 'failed',
+          `update mail.inbound_email set state = 'failed', failure_kind = 'transient',
             last_error = coalesce(last_error, 'unexpected_error'),
             lease_token = null, lease_until = null, updated_at = now()
           where id in (select id from mail.inbound_email
-            where state = 'leased' and lease_until <= now() and attempts >= $1
+            where state = 'leased' and lease_until <= now()
+              and first_attempt_at <= now() - make_interval(secs => $1)
             limit 100 for update skip locked)`,
-          [maxAttempts],
+          [INBOUND_RETRY_WINDOW_MS / 1000],
         )
         const claimed = await client.query<{
           id: string
@@ -113,17 +125,20 @@ export function createInboundEmailRepository(pool: InboundPool) {
           envelope_to: string | null
           received_at: Date | null
           attempts: number
+          first_attempt_at: Date
           lease_token: string
         }>(
           `update mail.inbound_email set state = 'leased', attempts = attempts + 1,
+            first_attempt_at = coalesce(first_attempt_at, now()),
             lease_token = gen_random_uuid()::text,
-            lease_until = now() + make_interval(secs => $2), updated_at = now()
+            lease_until = now() + make_interval(secs => $1), updated_at = now()
           where id = (select id from mail.inbound_email
             where (state = 'pending' or (state = 'leased' and lease_until <= now()))
-              and available_at <= now() and attempts < $1
+              and available_at <= now()
             order by available_at, id limit 1 for update skip locked)
-          returning id, object_key, envelope_from, envelope_to, received_at, attempts, lease_token`,
-          [maxAttempts, leaseSeconds],
+          returning id, object_key, envelope_from, envelope_to, received_at, attempts,
+            first_attempt_at, lease_token`,
+          [leaseSeconds],
         )
         const row = claimed.rows[0]
         if (!row) return null
@@ -134,6 +149,7 @@ export function createInboundEmailRepository(pool: InboundPool) {
           envelopeTo: row.envelope_to,
           receivedAt: row.received_at,
           attempts: row.attempts,
+          firstAttemptAt: row.first_attempt_at,
           leaseToken: row.lease_token,
         } satisfies InboundJob
       }),
@@ -205,7 +221,7 @@ export function createInboundEmailRepository(pool: InboundPool) {
           const finished = await client.query(
             `update mail.inbound_email set state = 'processed', workspace_id = $3, message_id = $4,
               internet_message_id = $5, dropped_attachments = $6, body_truncated = $7,
-              last_error = null,
+              last_error = null, failure_kind = null,
               lease_token = null, lease_until = null, updated_at = now()
             where id = $1 and lease_token = $2 and state = 'leased'`,
             [
@@ -227,17 +243,22 @@ export function createInboundEmailRepository(pool: InboundPool) {
       }
     },
 
-    /** Schedules a retry with capped exponential backoff, or fails the job for good. */
-    fail: (job: InboundJob, code: InboundFailureCode, permanent: boolean, maxAttempts: number) =>
+    /** Schedules the retry chosen by the retry policy, or fails the job when there is none. */
+    fail: (
+      job: InboundJob,
+      code: InboundFailureCode,
+      kind: InboundFailureKind,
+      retryAt: Date | null,
+    ) =>
       inProcessorTransaction(async (client) => {
         const result = await client.query<{ state: 'pending' | 'failed' }>(
           `update mail.inbound_email set
-            state = case when $3 or attempts >= $4 then 'failed' else 'pending' end,
-            available_at = now() + least(3600, 30 * power(2, greatest(attempts - 1, 0)))::int
-              * interval '1 second',
-            last_error = $5, lease_token = null, lease_until = null, updated_at = now()
+            state = case when $3::timestamptz is null then 'failed' else 'pending' end,
+            available_at = coalesce($3::timestamptz, available_at),
+            last_error = $4, failure_kind = $5,
+            lease_token = null, lease_until = null, updated_at = now()
           where id = $1 and lease_token = $2 and state = 'leased' returning state`,
-          [job.id, job.leaseToken, permanent, maxAttempts, code],
+          [job.id, job.leaseToken, retryAt, code, kind],
         )
         return result.rows[0]?.state ?? 'lost'
       }),

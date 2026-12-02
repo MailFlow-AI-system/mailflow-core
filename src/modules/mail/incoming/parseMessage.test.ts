@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { INBOUND_TRUNCATION_MARKER, parseInboundMessage } from './parseMessage.js'
-import { InboundPermanentError } from './types.js'
+import { InboundFailureError } from './types.js'
 
 const limits = {
   maxRawBytes: 4_000_000,
@@ -207,7 +207,7 @@ x
     for (let depth = 60; depth > 0; depth--)
       body = `Content-Type: multipart/mixed; boundary="d${depth}"\n\n--d${depth}\n${body}--d${depth}--\n`
     const failure = parseInboundMessage(encode(`From: sender@example.com\n${body}`), limits)
-    await expect(failure).rejects.toBeInstanceOf(InboundPermanentError)
+    await expect(failure).rejects.toBeInstanceOf(InboundFailureError)
     await expect(failure).rejects.toMatchObject({ code: 'parse_failed' })
   })
 

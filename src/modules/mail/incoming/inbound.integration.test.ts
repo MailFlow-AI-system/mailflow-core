@@ -195,7 +195,6 @@ describe('inbound email PostgreSQL integration', () => {
       resolveRecipient: async (slug) => recipients[slug] ?? null,
       domain,
       limits,
-      maxAttempts: 3,
     })
   })
 
@@ -256,7 +255,7 @@ describe('inbound email PostgreSQL integration', () => {
       }),
     ])
     expect(deliveries.slice(0, 2).sort()).toEqual(['duplicate', 'queued'])
-    expect(deliveries[2]).toEqual({ scanned: 1, queued: 0 })
+    expect(deliveries[2]).toEqual({ scanned: 1, queued: 0, requeued: 0 })
 
     expect(await drain()).toEqual(['processed'])
     // A second reconcile after processing records nothing new.
@@ -267,7 +266,7 @@ describe('inbound email PostgreSQL integration', () => {
         lookbackDays: 2,
         now: new Date('2026-12-01T12:00:00.000Z'),
       }),
-    ).toEqual({ scanned: 1, queued: 0 })
+    ).toEqual({ scanned: 1, queued: 0, requeued: 0 })
     expect(await drain()).toEqual([])
 
     const rows = await messages()
@@ -318,7 +317,7 @@ describe('inbound email PostgreSQL integration', () => {
       lookbackDays: 2,
       now: new Date('2026-12-01T00:10:00.000Z'),
     })
-    expect(summary).toEqual({ scanned: 1, queued: 1 })
+    expect(summary).toEqual({ scanned: 1, queued: 1, requeued: 0 })
     expect(await drain()).toEqual(['processed'])
     const stored = await owner.query('SELECT workspace_id, received_at FROM mail.message')
     expect(stored.rows).toEqual([{ workspace_id: 'workspace-a', received_at: receivedAt }])
@@ -492,7 +491,6 @@ ${part('big.bin', 1_001)}${part('one.bin', 10, 'Content-ID: <one@x>')}${part('tw
       resolveRecipient: async (slug) => recipients[slug] ?? null,
       domain,
       limits: { ...limits, maxBodyBytes: 1_024 },
-      maxAttempts: 3,
     })
     expect(await truncating()).toMatchObject({ outcome: 'processed' })
     expect((await owner.query('SELECT body_truncated FROM mail.inbound_email')).rows).toEqual([
@@ -513,35 +511,106 @@ ${part('big.bin', 1_001)}${part('one.bin', 10, 'Content-ID: <one@x>')}${part('tw
     ])
   })
 
-  it('retries transient storage failures with backoff and fails after the last attempt', async () => {
+  const reconcileNow = () =>
+    reconcileInboundObjects({
+      storage: memory.storage,
+      enqueueMissing: repository.enqueueMissing,
+      lookbackDays: 2,
+      now: new Date('2026-12-01T12:00:00.000Z'),
+    })
+  const makeDue = () =>
+    owner.query("UPDATE mail.inbound_email SET available_at = now() - interval '1 second'")
+
+  it('retries transient failures for 24 hours, then reconcile gives them a new window', async () => {
     const key = memory.put(`acme@${domain}`, email({ messageId: '<retry@example.com>' }))
     await repository.enqueue(key, envelope(`acme@${domain}`), 'webhook')
-    memory.failNextReads(10)
+    memory.failNextReads(3)
     expect(await processNext()).toMatchObject({ outcome: 'retry', failure: 'storage_error' })
     const first = await owner.query(
-      "SELECT state, attempts, last_error, available_at > now() + interval '20 seconds' AS delayed FROM mail.inbound_email",
+      `SELECT state, attempts, last_error, failure_kind,
+        available_at between now() + interval '20 seconds' and now() + interval '40 seconds' AS delayed
+      FROM mail.inbound_email`,
     )
     expect(first.rows).toEqual([
-      { state: 'pending', attempts: 1, last_error: 'storage_error', delayed: true },
+      {
+        state: 'pending',
+        attempts: 1,
+        last_error: 'storage_error',
+        failure_kind: 'transient',
+        delayed: true,
+      },
     ])
     expect(await processNext()).toEqual({ outcome: 'idle' })
-    await owner.query("UPDATE mail.inbound_email SET available_at = now() - interval '1 second'")
+    await makeDue()
     expect(await processNext()).toMatchObject({ outcome: 'retry', attempt: 2 })
-    await owner.query("UPDATE mail.inbound_email SET available_at = now() - interval '1 second'")
-    expect(await processNext()).toMatchObject({ outcome: 'failed', attempt: 3 })
-    expect((await owner.query('SELECT state, attempts FROM mail.inbound_email')).rows).toEqual([
-      { state: 'failed', attempts: 3 },
+
+    // The retry window is measured from the first attempt.
+    await owner.query(
+      "UPDATE mail.inbound_email SET first_attempt_at = now() - interval '24 hours 1 second'",
+    )
+    await makeDue()
+    expect(await processNext()).toMatchObject({ outcome: 'failed', failure: 'storage_error' })
+    expect((await owner.query('SELECT state, failure_kind FROM mail.inbound_email')).rows).toEqual([
+      { state: 'failed', failure_kind: 'transient' },
     ])
-    expect(await processNext()).toEqual({ outcome: 'idle' })
+
+    expect(await reconcileNow()).toEqual({ scanned: 1, queued: 0, requeued: 1 })
+    expect(
+      (
+        await owner.query(
+          'SELECT state, attempts, first_attempt_at, failure_kind FROM mail.inbound_email',
+        )
+      ).rows,
+    ).toEqual([{ state: 'pending', attempts: 0, first_attempt_at: null, failure_kind: null }])
+    expect(await drain()).toEqual(['processed'])
+    expect(await messages()).toHaveLength(1)
+  })
+
+  it('keeps permanent failures failed when reconcile sees their object again', async () => {
+    const key = memory.put(`missing@${domain}`, email({ messageId: '<nobody@example.com>' }))
+    await repository.enqueue(key, envelope(`missing@${domain}`), 'webhook')
+    expect(await processNext()).toMatchObject({ outcome: 'failed', failure: 'recipient_unknown' })
+    expect(await reconcileNow()).toEqual({ scanned: 1, queued: 0, requeued: 0 })
+    expect((await owner.query('SELECT state, failure_kind FROM mail.inbound_email')).rows).toEqual([
+      { state: 'failed', failure_kind: 'permanent' },
+    ])
+  })
+
+  it('retries a missing object briefly and fails it permanently after the grace period', async () => {
+    const key = `inbound/2026/12/01/${randomUUID()}.eml`
+    await repository.enqueue(key, envelope(`acme@${domain}`), 'webhook')
+    expect(await processNext()).toMatchObject({ outcome: 'retry', failure: 'object_missing' })
+    await owner.query(
+      "UPDATE mail.inbound_email SET first_attempt_at = now() - interval '16 minutes'",
+    )
+    await makeDue()
+    expect(await processNext()).toMatchObject({ outcome: 'failed', failure: 'object_missing' })
+    expect((await owner.query('SELECT state, failure_kind FROM mail.inbound_email')).rows).toEqual([
+      { state: 'failed', failure_kind: 'permanent' },
+    ])
   })
 
   it('recovers a job whose worker crashed after claiming it', async () => {
     const key = memory.put(`acme@${domain}`, email({ messageId: '<crash@example.com>' }))
     await repository.enqueue(key, envelope(`acme@${domain}`), 'webhook')
-    expect(await repository.claim(3)).toMatchObject({ objectKey: key, attempts: 1 })
+    expect(await repository.claim()).toMatchObject({ objectKey: key, attempts: 1 })
     expect(await processNext()).toEqual({ outcome: 'idle' })
     await owner.query("UPDATE mail.inbound_email SET lease_until = now() - interval '1 second'")
     expect(await drain()).toEqual(['processed'])
+  })
+
+  it('fails a job that keeps crashing its worker once the retry window has passed', async () => {
+    const key = memory.put(`acme@${domain}`, email({ messageId: '<poison@example.com>' }))
+    await repository.enqueue(key, envelope(`acme@${domain}`), 'webhook')
+    expect(await repository.claim()).toMatchObject({ objectKey: key })
+    await owner.query(
+      `UPDATE mail.inbound_email SET lease_until = now() - interval '1 second',
+        first_attempt_at = now() - interval '25 hours'`,
+    )
+    expect(await processNext()).toEqual({ outcome: 'idle' })
+    expect(
+      (await owner.query('SELECT state, failure_kind, last_error FROM mail.inbound_email')).rows,
+    ).toEqual([{ state: 'failed', failure_kind: 'transient', last_error: 'unexpected_error' }])
   })
 
   it('denies queue access without the processor setting', async () => {

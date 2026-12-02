@@ -6,16 +6,15 @@ import type {
 import { inboundUuid } from './inboundIds.js'
 import { parseInboundMessage } from './parseMessage.js'
 import { parseInboundRecipient } from './recipient.js'
+import { isPermanentFailure, planInboundRetry } from './retryPolicy.js'
 import {
   type InboundFailureCode,
+  InboundFailureError,
   type InboundLimits,
   type InboundObjectStorage,
   type InboundOutcome,
-  InboundPermanentError,
   type ResolveInboundRecipient,
 } from './types.js'
-
-export const INBOUND_MAX_ATTEMPTS = 8
 
 export type InboundDispatchResult = {
   outcome: InboundOutcome
@@ -30,7 +29,7 @@ export type InboundProcessorDependencies = {
   resolveRecipient: ResolveInboundRecipient
   domain: string
   limits: InboundLimits
-  maxAttempts?: number
+  now?: () => Date
 }
 
 /**
@@ -44,20 +43,20 @@ export function createInboundProcessor({
   resolveRecipient,
   domain,
   limits,
-  maxAttempts = INBOUND_MAX_ATTEMPTS,
+  now = () => new Date(),
 }: InboundProcessorDependencies) {
   return async (): Promise<InboundDispatchResult> => {
-    const job = await repository.claim(maxAttempts)
+    const job = await repository.claim()
     if (!job) return { outcome: 'idle' }
     const base = { jobId: job.id, attempt: job.attempts }
     try {
       const stored = await storage.readRaw(job.objectKey, limits.maxRawBytes)
-      if (!stored) throw new InboundPermanentError('object_missing')
+      if (!stored) throw new InboundFailureError('object_missing')
       const envelopeTo = job.envelopeTo ?? stored.metadata['envelope-to'] ?? ''
       const slug = parseInboundRecipient(envelopeTo, domain)
-      if (!slug) throw new InboundPermanentError('recipient_invalid')
+      if (!slug) throw new InboundFailureError('recipient_invalid')
       const recipient = await resolveRecipient(slug)
-      if (!recipient) throw new InboundPermanentError('recipient_unknown')
+      if (!recipient) throw new InboundFailureError('recipient_unknown')
       const parsed = await parseInboundMessage(stored.bytes, limits, {
         envelopeFrom: job.envelopeFrom ?? stored.metadata['envelope-from'] ?? null,
       })
@@ -95,9 +94,21 @@ export function createInboundProcessor({
       })
       return { outcome, ...base }
     } catch (error) {
-      const permanent = error instanceof InboundPermanentError
-      const failure: InboundFailureCode = permanent ? error.code : classify(error)
-      const state = await repository.fail(job, failure, permanent, maxAttempts)
+      const failure: InboundFailureCode =
+        error instanceof InboundFailureError ? error.code : classify(error)
+      const failedAt = now()
+      const kind = isPermanentFailure(failure, job.firstAttemptAt, failedAt)
+        ? 'permanent'
+        : 'transient'
+      const retryAt =
+        kind === 'transient'
+          ? planInboundRetry({
+              attempts: job.attempts,
+              firstAttemptAt: job.firstAttemptAt,
+              now: failedAt,
+            })
+          : null
+      const state = await repository.fail(job, failure, kind, retryAt)
       return {
         outcome: state === 'failed' ? 'failed' : state === 'pending' ? 'retry' : 'lost',
         failure,

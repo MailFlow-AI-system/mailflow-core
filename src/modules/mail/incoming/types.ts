@@ -97,6 +97,7 @@ export type InboundJob = {
   envelopeTo: string | null
   receivedAt: Date | null
   attempts: number
+  firstAttemptAt: Date
   leaseToken: string
 }
 
@@ -113,9 +114,12 @@ export type InboundFailureCode =
   | 'database_error'
   | 'unexpected_error'
 
-export class InboundPermanentError extends Error {
+export type InboundFailureKind = 'transient' | 'permanent'
+
+/** A classified processing failure; retryPolicy decides whether its code is permanent. */
+export class InboundFailureError extends Error {
   constructor(readonly code: InboundFailureCode) {
     super(code)
-    this.name = 'InboundPermanentError'
+    this.name = 'InboundFailureError'
   }
 }

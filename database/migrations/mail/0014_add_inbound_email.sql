@@ -8,10 +8,12 @@ CREATE TABLE "mail"."inbound_email" (
 	"size" bigint,
 	"state" text DEFAULT 'pending' NOT NULL,
 	"attempts" integer DEFAULT 0 NOT NULL,
+	"first_attempt_at" timestamp (3) with time zone,
 	"available_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	"lease_token" text,
 	"lease_until" timestamp (3) with time zone,
 	"last_error" text,
+	"failure_kind" text,
 	"workspace_id" text,
 	"message_id" uuid,
 	"internet_message_id" text,
@@ -23,6 +25,7 @@ CREATE TABLE "mail"."inbound_email" (
 	CONSTRAINT "inbound_email_source_check" CHECK ("mail"."inbound_email"."source" in ('webhook', 'reconcile')),
 	CONSTRAINT "inbound_email_object_key_check" CHECK ("mail"."inbound_email"."object_key" ~ '^inbound/[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]eml$'),
 	CONSTRAINT "inbound_email_attempts_check" CHECK ("mail"."inbound_email"."attempts" >= 0),
+	CONSTRAINT "inbound_email_failure_kind_check" CHECK ("mail"."inbound_email"."failure_kind" is null or "mail"."inbound_email"."failure_kind" in ('transient', 'permanent')),
 	CONSTRAINT "inbound_email_lease_check" CHECK (("mail"."inbound_email"."state" = 'leased') = ("mail"."inbound_email"."lease_token" is not null and "mail"."inbound_email"."lease_until" is not null))
 );
 --> statement-breakpoint

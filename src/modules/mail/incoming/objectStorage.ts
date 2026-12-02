@@ -5,7 +5,7 @@ import {
   PutObjectCommand,
 } from '@aws-sdk/client-s3'
 import { createStorageClient, loadStorageConfig } from '../attachments/objectStorage.js'
-import { type InboundObjectStorage, InboundPermanentError } from './types.js'
+import { InboundFailureError, type InboundObjectStorage } from './types.js'
 
 const metadataKeys = ['envelope-from', 'envelope-to', 'received-at'] as const
 
@@ -31,7 +31,7 @@ export function createInboundObjectStorage(
       if (!body) throw new Error('Inbound object has no body')
       if ((result.ContentLength ?? 0) > maxBytes) {
         body.destroy?.()
-        throw new InboundPermanentError('raw_too_large')
+        throw new InboundFailureError('raw_too_large')
       }
       const chunks: Uint8Array[] = []
       let size = 0
@@ -39,7 +39,7 @@ export function createInboundObjectStorage(
         size += chunk.byteLength
         if (size > maxBytes) {
           body.destroy?.()
-          throw new InboundPermanentError('raw_too_large')
+          throw new InboundFailureError('raw_too_large')
         }
         chunks.push(chunk)
       }

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import PostalMime, { type Address } from 'postal-mime'
 import { htmlToText, sanitizeEmailHtml, stripNul } from './sanitizeHtml.js'
 import {
+  InboundFailureError,
   type InboundLimits,
-  InboundPermanentError,
   type ParsedInboundAttachment,
   type ParsedInboundMessage,
 } from './types.js'
@@ -40,7 +40,7 @@ export async function parseInboundMessage(
   limits: InboundLimits,
   fallback: { envelopeFrom?: string | null } = {},
 ): Promise<ParsedInboundMessage> {
-  if (raw.byteLength > limits.maxRawBytes) throw new InboundPermanentError('raw_too_large')
+  if (raw.byteLength > limits.maxRawBytes) throw new InboundFailureError('raw_too_large')
   let email: Awaited<ReturnType<typeof PostalMime.parse>>
   try {
     email = await PostalMime.parse(raw, {
@@ -52,7 +52,7 @@ export async function parseInboundMessage(
       maxForwardedAddresses: 1_000,
     })
   } catch {
-    throw new InboundPermanentError('parse_failed')
+    throw new InboundFailureError('parse_failed')
   }
 
   const from = firstMailbox(email.from)

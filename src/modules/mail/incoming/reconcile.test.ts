@@ -17,7 +17,10 @@ describe('inbound reconcile', () => {
       const list = pages[prefix] ?? [{ keys: [] }]
       return list[cursor ? 1 : 0] ?? { keys: [] }
     })
-    const enqueueMissing = vi.fn(async (keys: string[]) => keys.length - 1)
+    const enqueueMissing = vi.fn(async (keys: string[]) => ({
+      queued: keys.length - 1,
+      requeued: 0,
+    }))
 
     const summary = await reconcileInboundObjects({
       storage: { listRawKeys },
@@ -36,14 +39,14 @@ describe('inbound reconcile', () => {
       [[key('01', 'bb')]],
       [[key('30', 'cc')]],
     ])
-    expect(summary).toEqual({ scanned: 3, queued: 0 })
+    expect(summary).toEqual({ scanned: 3, queued: 0, requeued: 0 })
   })
 
   it('stops paging a day after the page budget', async () => {
     const listRawKeys = vi.fn(async () => ({ keys: [], nextCursor: 'more' }))
     await reconcileInboundObjects({
       storage: { listRawKeys },
-      enqueueMissing: async () => 0,
+      enqueueMissing: async () => ({ queued: 0, requeued: 0 }),
       lookbackDays: 1,
       now: new Date('2026-12-01T00:00:00.000Z'),
       maxPagesPerDay: 3,

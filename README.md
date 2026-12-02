@@ -77,12 +77,16 @@ five minutes (`X-MailFlow-Timestamp`, `X-MailFlow-Signature`):
 The worker service processes the queue: it reads the object, parses it with `postal-mime`,
 sanitizes HTML, stores attachments as clean files owned by the workspace owner, threads by
 `In-Reply-To`/`References` inside the recipient workspace only, and inserts the message so it
-appears in the existing Inbox API. Failures retry with exponential backoff (30 s up to 1 h) and
-end in `failed` after 8 attempts; unknown recipients and unparseable messages fail immediately.
-Every `INBOUND_RECONCILE_INTERVAL_SECONDS` it lists the last `INBOUND_RECONCILE_LOOKBACK_DAYS` of
-`inbound/` and enqueues objects the webhook missed. The R2 object key is unique in the queue and on
-the message, so the webhook, reconcile and retries yield one message. To replay a failed job, set
-its `state` back to `pending` and `attempts` to `0`.
+appears in the existing Inbox API. Transient failures (storage, database, unexpected errors)
+retry with exponential backoff from 30 s, at most one hour apart, for 24 hours after the first
+attempt, then end in `failed` with `failure_kind = 'transient'`. Unknown recipients, invalid
+addresses, unparseable or oversized messages fail at once as `permanent`. A missing R2 object is
+transient for its first 15 minutes and permanent afterwards. Every
+`INBOUND_RECONCILE_INTERVAL_SECONDS` the worker lists the last `INBOUND_RECONCILE_LOOKBACK_DAYS` of
+`inbound/`, enqueues objects the webhook missed and gives transient failures a new 24 hour window
+(with the default two-day lookback, at most once). The R2 object key is unique in the queue and on
+the message, so the webhook, reconcile and retries yield one message. To replay any failed job by
+hand, set its `state` to `pending`, `attempts` to `0` and `first_attempt_at` to null.
 
 Limits: raw messages above `INBOUND_MAX_RAW_BYTES` are rejected by the Worker (and fail at the
 processor); attachments beyond `INBOUND_MAX_ATTACHMENTS` or above `INBOUND_MAX_ATTACHMENT_BYTES`
