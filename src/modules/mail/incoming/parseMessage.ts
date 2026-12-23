@@ -12,6 +12,7 @@ import {
 const maxReferences = 50
 const maxRecipients = 100
 const messageIdPattern = /<[^<>\s]{1,994}>/g
+const maxMessageIdBytes = 998
 // biome-ignore lint/suspicious/noControlCharactersInRegex: header values are stripped of them
 const controlCharacters = /[\u0000-\u0008\u000a-\u001f\u007f]/g
 /** Appended to a body that was shortened; trusted text added after sanitization. */
@@ -218,12 +219,16 @@ function addresses(list: Address[] | undefined) {
 }
 
 function messageIds(value: string) {
-  return [...stripNul(value).matchAll(messageIdPattern)].map(([id]) => id)
+  // Longer ids (non-ASCII ones reach three bytes a character) would not fit the btree index.
+  return [...stripNul(value).matchAll(messageIdPattern)]
+    .map(([id]) => id)
+    .filter((id) => encoder.encode(id).byteLength <= maxMessageIdBytes)
 }
 
 function clean(value: string, maxLength: number) {
   // Control characters other than tab are never meaningful in a header value.
-  return value.replace(controlCharacters, '').trim().slice(0, maxLength)
+  // A cut inside a surrogate pair leaves a lone surrogate, which jsonb rejects.
+  return value.replace(controlCharacters, '').trim().slice(0, maxLength).toWellFormed()
 }
 
 function filename(value: string | null, position: number) {

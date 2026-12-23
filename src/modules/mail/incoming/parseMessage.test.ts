@@ -217,6 +217,37 @@ x
     ).rejects.toMatchObject({ code: 'raw_too_large' })
   })
 
+  it('never cuts a header value inside a surrogate pair, which jsonb would reject', async () => {
+    const parsed = await parseInboundMessage(
+      encode(`From: sender@example.com
+To: =?UTF-8?B?${Buffer.from(`${'a'.repeat(319)}\u{1F600}b@example.com`).toString('base64')}?= <${'a'.repeat(319)}\u{1F600}b@example.com>
+Subject: =?UTF-8?B?${Buffer.from(`${'s'.repeat(1_999)}\u{1F600}`).toString('base64')}?=
+Content-Type: text/plain; charset=utf-8
+
+x
+`),
+      limits,
+    )
+    for (const value of [...parsed.to, parsed.subject]) expect(value.isWellFormed()).toBe(true)
+  })
+
+  it('ignores Message-IDs too long for the per-workspace unique index', async () => {
+    const cjk = '\u4e00'.repeat(990)
+    const parsed = await parseInboundMessage(
+      encode(`From: sender@example.com
+Message-ID: <${cjk}>
+In-Reply-To: <${cjk}>
+References: <ok@example.com>
+Content-Type: text/plain; charset=utf-8
+
+x
+`),
+      limits,
+    )
+    expect(parsed.internetMessageId).toBeNull()
+    expect(parsed.references).toEqual(['<ok@example.com>'])
+  })
+
   describe('body limits', () => {
     const htmlMessage = (html: string) =>
       encode(`From: sender@example.com
