@@ -12,7 +12,8 @@ import sanitizeHtml, { type IOptions } from 'sanitize-html'
  *   after an explicit user opt-in.
  * - Inline styles are limited to layout and typography properties; values cannot contain
  *   CSS functions other than colors, escapes or angle brackets, which removes `url()` and
- *   `expression()` tracking and injection.
+ *   `expression()` tracking and injection. Declarations are filtered one by one in linear
+ *   time instead of by postcss, which throws (slowly) on every malformed style.
  */
 const blockTags = [
   'p',
@@ -45,16 +46,17 @@ const droppedContentTags = [
   'noframes',
 ]
 /**
- * postcss (style) and launder (href, src) are quadratic in some long values: a 200 KB style took
- * 17 s. Longer values are dropped before either runs; real mail stays far below these sizes, and
- * a Content-ID is at most 255 characters.
+ * launder (href, src) is quadratic in some long values (a 200 KB href took 2.4 s), as postcss was
+ * for styles (17 s for 200 KB). Longer values are dropped; real mail stays far below these sizes,
+ * and a Content-ID is at most 255 characters.
  */
 const maxStyleLength = 2_048
 const maxHrefLength = 8_192
 const maxCidSrcLength = 4 + 255
 const safeDataImage = /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i
 const maxDataImageLength = 512 * 1024
-const cssValue = [/^(?:[^\\()<>]|(?:rgba?|hsla?)\([^\\()<>]*\))*$/i]
+const cssValue = /^(?:[^\\()<>]|(?:rgba?|hsla?)\([^\\()<>]*\))*$/i
+const importantFlag = /\s*!\s*important$/i
 const styleProperties = [
   'color',
   'background-color',
@@ -97,6 +99,7 @@ const styleProperties = [
   'padding-bottom',
   'padding-left',
 ]
+const allowedStyleProperties = new Set(styleProperties)
 
 const options: IOptions = {
   allowedTags: [
@@ -165,22 +168,23 @@ const options: IOptions = {
   allowedSchemesByTag: { img: ['cid', 'data'] },
   allowedSchemesAppliedToAttributes: ['href', 'src', 'cite'],
   allowProtocolRelative: false,
-  allowedStyles: { '*': Object.fromEntries(styleProperties.map((name) => [name, cssValue])) },
+  // Styles are filtered by filterStyle in transformTags['*'].
+  parseStyleAttributes: false,
   nonTextTags: droppedContentTags,
   disallowedTagsMode: 'discard',
   transformTags: {
-    '*': (tagName, attribs) => ({ tagName, attribs: withoutLongStyle(attribs) }),
+    // sanitize-html runs this after the tag's own transform, for every tag.
+    '*': (tagName, attribs) => ({ tagName, attribs: withFilteredStyle(attribs) }),
     a: (tagName, attribs) => {
-      const bounded = withoutLongStyle(attribs)
-      const { href: _dropped, ...withoutHref } = bounded
-      const kept = (bounded.href?.length ?? 0) <= maxHrefLength ? bounded : withoutHref
+      const { href: _dropped, ...withoutHref } = attribs
+      const kept = (attribs.href?.length ?? 0) <= maxHrefLength ? attribs : withoutHref
       return {
         tagName,
         attribs: { ...kept, target: '_blank', rel: 'noopener noreferrer nofollow' },
       }
     },
     img: (tagName, attribs) => {
-      const { src, 'data-remote-src': _ignored, ...rest } = withoutLongStyle(attribs)
+      const { src, 'data-remote-src': _ignored, ...rest } = attribs
       const value = src?.trim() ?? ''
       if (/^cid:/i.test(value))
         return {
@@ -196,11 +200,33 @@ const options: IOptions = {
   },
 }
 
-/** transformTags['*'] does not run for tags with their own transform, so each one calls this. */
-function withoutLongStyle(attribs: Record<string, string>) {
-  if ((attribs.style?.length ?? 0) <= maxStyleLength) return attribs
-  const { style: _dropped, ...rest } = attribs
-  return rest
+function withFilteredStyle(attribs: Record<string, string>) {
+  if (attribs.style === undefined) return attribs
+  const { style, ...rest } = attribs
+  const filtered = filterStyle(style)
+  return filtered ? { ...rest, style: filtered } : rest
+}
+
+/**
+ * Keeps each `property: value` declaration whose property is allowed and whose value passes
+ * cssValue, as `property:value[ !important]` joined by `;`. Splitting on `;` cannot let a value
+ * smuggle a function: every piece is checked on its own and none may contain `(` outside a
+ * color, `\` or angle brackets (entities are already decoded here).
+ */
+function filterStyle(style: string) {
+  if (style.length > maxStyleLength) return ''
+  const kept: string[] = []
+  for (const declaration of style.split(';')) {
+    const colon = declaration.indexOf(':')
+    if (colon < 0) continue
+    const property = declaration.slice(0, colon).trim()
+    let value = declaration.slice(colon + 1).trim()
+    const important = importantFlag.exec(value)
+    if (important) value = value.slice(0, important.index)
+    if (!allowedStyleProperties.has(property) || !value || !cssValue.test(value)) continue
+    kept.push(`${property}:${value}${important ? ' !important' : ''}`)
+  }
+  return kept.join(';')
 }
 
 export function sanitizeEmailHtml(html: string) {

@@ -129,6 +129,23 @@ describe('email HTML sanitization', () => {
       expect(output).toBe('<b>hi</b>')
     }, 120_000)
 
+    it('filters many invalid inline styles in linear time', () => {
+      // Each style postcss rejects throws, costing several times a valid one.
+      const { output, elapsed } = cpuMs(() => sanitizeEmailHtml('<p style=a>'.repeat(90_818)))
+      expect(elapsed).toBeLessThan(2_000)
+      expect(output).not.toContain('style')
+    }, 120_000)
+
+    it('keeps each allowed declaration and drops the rest', () => {
+      expect(
+        sanitizeEmailHtml(
+          '<p style="color:red !important; COLOR: blue; background:url(x); font-size : 14px ;bogus; width:calc(1px); color: rgb(1, 2, 3)">x</p>',
+        ),
+      ).toBe('<p style="color:red !important;font-size:14px;color:rgb(1, 2, 3)">x</p>')
+      expect(sanitizeEmailHtml('<p style="position:fixed;top:0">x</p>')).toBe('<p>x</p>')
+      expect(sanitizeEmailHtml('<p style="color:&#40;x&#41;">x</p>')).toBe('<p>x</p>')
+    })
+
     it('drops an oversized link before URL checks', () => {
       const { output, elapsed } = cpuMs(() =>
         sanitizeEmailHtml(`<a href="${'a<!---->'.repeat(25_000)}">x</a>`),
