@@ -95,7 +95,7 @@ hand, set its `state` to `pending`, `attempts` to `0` and `first_attempt_at` to 
 Limits: raw messages above `INBOUND_MAX_RAW_BYTES` are rejected by the Worker (and fail at the
 processor); attachments beyond `INBOUND_MAX_ATTACHMENTS` or above `INBOUND_MAX_ATTACHMENT_BYTES`
 are dropped and counted in `dropped_attachments`, and the message is kept. HTML and text bodies are
-cut to `INBOUND_MAX_BODY_BYTES` (default 1 MB) before sanitizing. Before sanitizing, the HTML is
+cut to `INBOUND_MAX_BODY_BYTES` (default 1 MB, at most 2 MB) before sanitizing. The HTML is first
 run through the sanitizer's own parser (htmlparser2) with its open-element stack work counted;
 HTML whose stack would grow past 10 000 elements or whose stack work passes a fixed budget is
 dropped in favor of linearly extracted text, because the sanitizer's cost grows with both. Either case appends `[Message truncated]` and sets

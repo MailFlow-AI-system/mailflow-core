@@ -5,8 +5,8 @@ import type { EnabledInboundEmailConfig, InboundEmailConfig, InboundEmailService
 export const MAX_INBOUND_RAW_BYTES = 25 * 1024 * 1024
 /** Bounded by the mail.attachment size check. */
 export const MAX_INBOUND_ATTACHMENT_BYTES = 10_000_000
-/** Keeps sanitizing one body well under a second. */
-export const MAX_INBOUND_BODY_BYTES = 5_000_000
+/** Hostile but linear markup costs about a second per MB to sanitize; this keeps it near two. */
+export const MAX_INBOUND_BODY_BYTES = 2_000_000
 
 const flag = z.enum(['true', 'false']).default('false')
 const integer = (minimum: number, maximum: number, fallback: number) =>
