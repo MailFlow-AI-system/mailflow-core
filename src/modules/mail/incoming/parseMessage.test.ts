@@ -298,5 +298,35 @@ ${text}
         expect(parsed.text.length).toBeGreaterThan(0)
       }
     })
+
+    it('bounds parser work for unmatched closing tags and tags the depth scan could miss', async () => {
+      // htmlparser2 searches the whole open-element stack for every unmatched closing tag and,
+      // in HTML mode, keeps `<b/>` open; quoted `<` must not hide a tag from the estimate.
+      const cases = [
+        ['<b></x> under 1 MB', '<b></x>'.repeat(140_000)],
+        ['shallow stack, many unmatched closes', `${'<b>'.repeat(9_000)}${'</x>'.repeat(240_000)}`],
+        ['self-closing syntax on normal elements', '<b/>'.repeat(200_000)],
+        ['quoted angle bracket in an attribute', '<b x="<">'.repeat(100_000)],
+      ] as const
+      for (const [name, html] of cases) {
+        const started = performance.now()
+        const parsed = await parseInboundMessage(htmlMessage(html), limits)
+        const elapsed = performance.now() - started
+        expect(elapsed, name).toBeLessThan(2_000)
+        expect(parsed.bodyTruncated, name).toBe(true)
+        expect(parsed.text.endsWith(INBOUND_TRUNCATION_MARKER), name).toBe(true)
+      }
+    }, 120_000)
+
+    it('keeps sanitized HTML for long but well-formed mail with implied closes', async () => {
+      const rows = '<tr><td>cell<td>cell</tr>'.repeat(20_000)
+      const paragraphs = `${'<p>one<p>two'.repeat(10_000)}${'<ul><li>a<li>b</ul>'.repeat(10_000)}`
+      const parsed = await parseInboundMessage(
+        htmlMessage(`<table>${rows}</table>${paragraphs}`),
+        limits,
+      )
+      expect(parsed.html).not.toBeNull()
+      expect(parsed.bodyTruncated).toBe(false)
+    })
   })
 })
