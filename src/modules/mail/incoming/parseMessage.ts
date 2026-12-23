@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { Parser } from 'htmlparser2'
 import PostalMime, { type Address } from 'postal-mime'
 import { htmlToText, sanitizeEmailHtml, stripNul } from './sanitizeHtml.js'
 import {
@@ -16,55 +17,14 @@ const controlCharacters = /[\u0000-\u0008\u000a-\u001f\u007f]/g
 /** Appended to a body that was shortened; trusted text added after sanitization. */
 export const INBOUND_TRUNCATION_MARKER = '[Message truncated]'
 /**
- * htmlParserWorkExceeded mirrors the open-element stack of htmlparser2, the parser behind
- * sanitize-html and html-to-text. Its cost grows with stack depth and with the stack scans it
- * runs for closing tags, which cover the whole stack when nothing matches (100 000 unclosed
- * `<b>` take about a second per pass; `<b></x>` repeated under 1 MB took over 30 seconds).
- * Past either bound the HTML is dropped and the text is extracted by a linear scan instead;
- * real email nests a few dozen levels.
+ * sanitize-html (behind sanitizeEmailHtml and htmlToText) runs htmlparser2, whose open-element
+ * stack costs O(depth) per tag: it is shifted on every push and pop and scanned for closing
+ * tags (100 000 unclosed `<b>` take about a second per pass; `<b></x>` repeated under 1 MB took
+ * over 30 seconds). Past these bounds the HTML is dropped and the text is extracted by a linear
+ * scan instead; real email nests a few dozen levels.
  */
 const maxHtmlNesting = 10_000
 const maxHtmlParserWork = 20_000_000
-const htmlVoidElements = new Set(
-  'area base basefont br col command embed frame hr img input isindex keygen link meta param source track wbr'.split(
-    ' ',
-  ),
-)
-const pTag = new Set(['p'])
-const formTags = new Set([
-  'input',
-  'option',
-  'optgroup',
-  'select',
-  'button',
-  'datalist',
-  'textarea',
-])
-const ddtTags = new Set(['dd', 'dt'])
-const rtpTags = new Set(['rt', 'rp'])
-const tableSectionTags = new Set(['thead', 'tbody'])
-/** Implied closes that htmlparser2 8 (html-to-text) and 12 (sanitize-html) both apply. */
-const openImpliesClose = new Map<string, Set<string>>([
-  ['tr', new Set(['tr', 'th', 'td'])],
-  ['th', new Set(['th'])],
-  ['td', new Set(['thead', 'th', 'td'])],
-  ['body', new Set(['head', 'link', 'script'])],
-  ['li', new Set(['li'])],
-  ['option', new Set(['option'])],
-  ['optgroup', new Set(['optgroup', 'option'])],
-  ['dd', ddtTags],
-  ['dt', ddtTags],
-  ['rt', rtpTags],
-  ['rp', rtpTags],
-  ['tbody', tableSectionTags],
-  ['tfoot', tableSectionTags],
-  ...['select', 'input', 'output', 'button', 'datalist', 'textarea'].map(
-    (name) => [name, formTags] as const,
-  ),
-  ...'p h1 h2 h3 h4 h5 h6 address article aside blockquote details div dl fieldset figcaption figure footer form header hr main nav ol pre section table ul'
-    .split(' ')
-    .map((name) => [name, pTag] as const),
-])
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const contentTypePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/
@@ -181,38 +141,45 @@ function truncateUtf8(value: string, maxBytes: number) {
   return { value: decoder.decode(bytes.subarray(0, end)), truncated: true }
 }
 
+class HtmlParserWorkExceeded extends Error {}
+
 /**
- * Replays the htmlparser2 stack in one pass. Every `<` followed by a letter counts as a tag, as
- * the parser's tokenizer reads it, so the estimate can only overcount (inside comments, raw text
- * or attribute values). `<x/>` stays open in HTML mode, so it counts as an open element.
+ * Runs the same htmlparser2 parser sanitize-html uses, with the same input and options, and
+ * charges the current stack depth for every tag event and every element it pops, so the total
+ * is an upper bound on its stack work. Stops as soon as a bound is passed.
  */
 function htmlParserWorkExceeded(html: string) {
-  const stack: string[] = []
-  const openCounts = new Map<string, number>()
   let work = 0
-  const pop = () => {
-    const name = stack.pop() ?? ''
-    openCounts.set(name, (openCounts.get(name) ?? 1) - 1)
-    work++
-    return name
+  const parser = new Parser({ onclosetag: () => charge() }, { decodeEntities: true })
+  const stack = (parser as unknown as { stack: string[] }).stack
+  const charge = () => {
+    work += stack.length + 1
+    if (stack.length > maxHtmlNesting || work > maxHtmlParserWork)
+      throw new HtmlParserWorkExceeded()
   }
-  for (const [, closing, rawName = ''] of html.matchAll(/<(\/?)([a-zA-Z][^\s/>]*)/g)) {
-    const name = rawName.toLowerCase()
-    if (closing) {
-      if ((openCounts.get(name) ?? 0) > 0) while (pop() !== name);
-      else work += stack.length
-    } else {
-      const implied = openImpliesClose.get(name)
-      while (implied && stack.length > 0 && implied.has(stack.at(-1) ?? '')) pop()
-      if (!htmlVoidElements.has(name)) {
-        stack.push(name)
-        openCounts.set(name, (openCounts.get(name) ?? 0) + 1)
-        if (stack.length > maxHtmlNesting) return true
-      }
-    }
-    if (work > maxHtmlParserWork) return true
+  const onOpenTagName = parser.onopentagname.bind(parser)
+  const onCloseTag = parser.onclosetag.bind(parser)
+  const onSelfClosingTag = parser.onselfclosingtag.bind(parser)
+  parser.onopentagname = (start, end) => {
+    charge()
+    onOpenTagName(start, end)
   }
-  return false
+  parser.onclosetag = (start, end) => {
+    charge()
+    onCloseTag(start, end)
+  }
+  parser.onselfclosingtag = (end) => {
+    charge()
+    onSelfClosingTag(end)
+  }
+  try {
+    // sanitize-html applies this rewrite before parsing; the probe must see the same markup.
+    parser.end(html.replaceAll('<![CDATA[', '<!&#91;CDATA['))
+    return false
+  } catch (error) {
+    if (error instanceof HtmlParserWorkExceeded) return true
+    throw error
+  }
 }
 
 /** Drops everything between `<` and `>` in one pass; used only when HTML is not sanitized. */

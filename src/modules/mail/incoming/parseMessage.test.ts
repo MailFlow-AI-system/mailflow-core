@@ -299,14 +299,26 @@ ${text}
       }
     })
 
-    it('bounds parser work for unmatched closing tags and tags the depth scan could miss', async () => {
-      // htmlparser2 searches the whole open-element stack for every unmatched closing tag and,
-      // in HTML mode, keeps `<b/>` open; quoted `<` must not hide a tag from the estimate.
+    it('bounds htmlparser2 stack work for adversarial HTML under the body limit', async () => {
+      // htmlparser2 scans its open-element stack for closing tags and moves it on every push and
+      // pop; tags hidden in comments or attributes, implied closes and foreign content must all
+      // be counted as the parser itself sees them.
       const cases = [
         ['<b></x> under 1 MB', '<b></x>'.repeat(140_000)],
         ['shallow stack, many unmatched closes', `${'<b>'.repeat(9_000)}${'</x>'.repeat(240_000)}`],
         ['self-closing syntax on normal elements', '<b/>'.repeat(200_000)],
         ['quoted angle bracket in an attribute', '<b x="<">'.repeat(100_000)],
+        ['closing tags hidden in comments', '<b><!--</b>-->'.repeat(70_000)],
+        [
+          'closing tags hidden in attribute values',
+          `${'<b x="</b>">'.repeat(41_666)}${'</x>'.repeat(122_500)}`,
+        ],
+        ['implied heading closes', `${'<i>'.repeat(9_990)}${'<h1><h2></h1>'.repeat(74_000)}`],
+        [
+          'self-closing tags inside MathML',
+          `<math>${'<i>'.repeat(9_990)}${'<x/></x>'.repeat(120_000)}`,
+        ],
+        ['ignored nested forms', `<form>${'<i>'.repeat(9_990)}${'<s><form></s>'.repeat(74_000)}`],
       ] as const
       for (const [name, html] of cases) {
         const started = performance.now()
