@@ -2,6 +2,7 @@ import {
   and,
   asc,
   eq,
+  exists,
   gt,
   inArray,
   isNotNull,
@@ -25,6 +26,7 @@ import {
   outgoingEmailAttachments,
 } from './schema/attachments.js'
 import { draftAttachments } from './schema/drafts.js'
+import { messages } from './schema/messages.js'
 
 const leaseMilliseconds = 120_000
 
@@ -104,6 +106,47 @@ export function createAttachmentRepository(database: NodePgDatabase): Attachment
           ),
         )
       return record ?? null
+    },
+    getInboxAttachment: async (context, id) => {
+      assertMailContext(context)
+      const { workspaceId } = context
+      return database.transaction(async (transaction) => {
+        // Message RLS applies inside this workspace scope, as in every Inbox read.
+        await transaction.execute(
+          sql`select set_config('mailflow.workspace_id', ${workspaceId}, true)`,
+        )
+        const [record] = await transaction
+          .select()
+          .from(attachments)
+          .where(
+            and(
+              eq(attachments.workspaceId, workspaceId),
+              eq(attachments.id, id),
+              eq(attachments.status, 'clean'),
+              exists(
+                transaction
+                  .select({ one: sql`1` })
+                  .from(inboxMessageAttachments)
+                  .innerJoin(
+                    messages,
+                    and(
+                      eq(messages.workspaceId, inboxMessageAttachments.workspaceId),
+                      eq(messages.id, inboxMessageAttachments.messageId),
+                    ),
+                  )
+                  .where(
+                    and(
+                      eq(inboxMessageAttachments.workspaceId, attachments.workspaceId),
+                      eq(inboxMessageAttachments.userId, attachments.userId),
+                      eq(inboxMessageAttachments.attachmentId, attachments.id),
+                    ),
+                  ),
+              ),
+            ),
+          )
+          .limit(1)
+        return record ?? null
+      })
     },
     claimCompletion: async (context, id, token) => {
       assertMailContext(context)

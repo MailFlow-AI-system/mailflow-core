@@ -13,6 +13,7 @@ import {
 import {
   createAttachmentModule,
   createDraftRoutes,
+  createInboundEmailRoutes,
   createLabelRoutes,
   createMailContextMiddleware,
   createMailContextModule,
@@ -42,6 +43,7 @@ export function createApp({
   onboarding,
   mailWorkspaceAuthority,
   mailWorkspaceBaseOrigin,
+  inboundEmail,
   observability = createNoopObservability('mailflow-core-api'),
 }: AppDependencies) {
   const app = new OpenAPIHono()
@@ -55,6 +57,7 @@ export function createApp({
     ...(onboarding ? { onboarding } : {}),
   })
   app.route('/', createHealthModule({ checkDatabase }))
+  if (inboundEmail) app.route('/', createInboundEmailRoutes(inboundEmail))
   const resolveMailContext = createMailContextMiddleware(mailWorkspaceAuthority, {
     isAllowedOrigin: isAllowedAuthOrigin ?? ((origin) => allowedAuthOrigins.includes(origin)),
     ...(mailWorkspaceBaseOrigin ? { workspaceBaseOrigin: mailWorkspaceBaseOrigin } : {}),

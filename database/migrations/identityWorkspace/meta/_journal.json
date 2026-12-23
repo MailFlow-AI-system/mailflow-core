@@ -99,6 +99,13 @@
       "when": 1795540571782,
       "tag": "0013_workspace_handoff_authority",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796173963133,
+      "tag": "0014_inbound_recipient_authority",
+      "breakpoints": true
     }
   ]
 }
