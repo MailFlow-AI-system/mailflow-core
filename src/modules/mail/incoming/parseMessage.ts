@@ -25,7 +25,7 @@ export const INBOUND_TRUNCATION_MARKER = '[Message truncated]'
  * scan instead; real email nests a few dozen levels.
  */
 const maxHtmlNesting = 10_000
-const maxHtmlParserWork = 20_000_000
+const maxHtmlParserWork = 60_000_000
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const contentTypePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/
@@ -151,10 +151,17 @@ class HtmlParserWorkExceeded extends Error {}
  */
 function htmlParserWorkExceeded(html: string) {
   let work = 0
-  const parser = new Parser({ onclosetag: () => charge() }, { decodeEntities: true })
+  let observed = 0
+  // A close event moves the stack only when it popped an element; void elements and the
+  // elements closed at the end of input leave it as it was.
+  const parser = new Parser(
+    { onclosetag: () => charge(stack.length < observed ? stack.length + 1 : 1) },
+    { decodeEntities: true },
+  )
   const stack = (parser as unknown as { stack: string[] }).stack
-  const charge = () => {
-    work += stack.length + 1
+  const charge = (cost = stack.length + 1) => {
+    work += cost
+    observed = stack.length
     if (stack.length > maxHtmlNesting || work > maxHtmlParserWork)
       throw new HtmlParserWorkExceeded()
   }

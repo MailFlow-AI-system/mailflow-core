@@ -349,6 +349,8 @@ ${text}
         const { parsed, elapsed } = await timed(() => parseInboundMessage(raw, limits))
         console.info(`[inbound body limit] ${name}: ${elapsed.toFixed(0)} ms CPU`)
         expect(elapsed, name).toBeLessThan(5_000)
+        // A false positive of the HTML guard would take the faster degraded path unnoticed.
+        if (name.startsWith('HTML')) expect(parsed.html, name).not.toBeNull()
         expect(parsed.text.length).toBeGreaterThan(0)
       }
     }, 60_000)
@@ -383,6 +385,25 @@ ${text}
         expect(parsed.text.endsWith(INBOUND_TRUNCATION_MARKER), name).toBe(true)
       }
     }, 120_000)
+
+    it('keeps HTML that leaves thousands of elements open or nests void elements deeply', async () => {
+      // Elements still open at the end are closed without moving the stack, and void elements
+      // never enter it; neither may be charged as stack work.
+      const unclosed = await parseInboundMessage(
+        htmlMessage(`${'<font>'.repeat(9_000)}hello`),
+        limits,
+      )
+      expect(unclosed.bodyTruncated).toBe(false)
+      expect(unclosed.html).toContain('hello')
+      const deepVoids = await parseInboundMessage(
+        htmlMessage(
+          `${'<div>'.repeat(150)}${'<p>line<br>line<img src="cid:a"></p>'.repeat(24_000)}`,
+        ),
+        limits,
+      )
+      expect(deepVoids.bodyTruncated).toBe(false)
+      expect(deepVoids.html).not.toBeNull()
+    }, 60_000)
 
     it('keeps sanitized HTML for long but well-formed mail with implied closes', async () => {
       const rows = '<tr><td>cell<td>cell</tr>'.repeat(20_000)
