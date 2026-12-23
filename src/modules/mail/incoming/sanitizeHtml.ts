@@ -55,8 +55,11 @@ const maxHrefLength = 8_192
 const maxCidSrcLength = 4 + 255
 const safeDataImage = /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i
 const maxDataImageLength = 512 * 1024
-const cssValue = /^(?:[^\\()<>]|(?:rgba?|hsla?)\([^\\()<>]*\))*$/i
-const importantFlag = /\s*!\s*important$/i
+// Braces are refused too: no allowed value needs them, and a browser could resume parsing a
+// declaration after a `}`.
+const cssValue = /^(?:[^\\()<>{}]|(?:rgba?|hsla?)\([^\\()<>{}]*\))*$/i
+// Anchored on `!`: a leading \s* would backtrack over every run of spaces in the value.
+const importantFlag = /!\s*important$/i
 const styleProperties = [
   'color',
   'background-color',
@@ -219,10 +222,11 @@ function filterStyle(style: string) {
   for (const declaration of style.split(';')) {
     const colon = declaration.indexOf(':')
     if (colon < 0) continue
-    const property = declaration.slice(0, colon).trim()
+    // Property names are ASCII case-insensitive; Outlook writes `FONT-SIZE: 10pt`.
+    const property = declaration.slice(0, colon).trim().toLowerCase()
     let value = declaration.slice(colon + 1).trim()
     const important = importantFlag.exec(value)
-    if (important) value = value.slice(0, important.index)
+    if (important) value = value.slice(0, important.index).trimEnd()
     if (!allowedStyleProperties.has(property) || !value || !cssValue.test(value)) continue
     kept.push(`${property}:${value}${important ? ' !important' : ''}`)
   }

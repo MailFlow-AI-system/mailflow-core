@@ -136,12 +136,24 @@ describe('email HTML sanitization', () => {
       expect(output).not.toContain('style')
     }, 120_000)
 
+    it('checks the !important flag without backtracking over long runs of spaces', () => {
+      const { output, elapsed } = cpuMs(() =>
+        sanitizeEmailHtml(`<p style="color:a${' '.repeat(2_030)}b">x</p>`.repeat(487)),
+      )
+      expect(elapsed).toBeLessThan(500)
+      expect(output).toContain('style="color:a')
+    })
+
     it('keeps each allowed declaration and drops the rest', () => {
       expect(
         sanitizeEmailHtml(
           '<p style="color:red !important; COLOR: blue; background:url(x); font-size : 14px ;bogus; width:calc(1px); color: rgb(1, 2, 3)">x</p>',
         ),
-      ).toBe('<p style="color:red !important;font-size:14px;color:rgb(1, 2, 3)">x</p>')
+      ).toBe('<p style="color:red !important;color:blue;font-size:14px;color:rgb(1, 2, 3)">x</p>')
+      expect(sanitizeEmailHtml('<p style="FONT-SIZE: 10pt; COLOR: #000">x</p>')).toBe(
+        '<p style="font-size:10pt;color:#000">x</p>',
+      )
+      expect(sanitizeEmailHtml('<p style="color:x{}position:fixed">x</p>')).toBe('<p>x</p>')
       expect(sanitizeEmailHtml('<p style="position:fixed;top:0">x</p>')).toBe('<p>x</p>')
       expect(sanitizeEmailHtml('<p style="color:&#40;x&#41;">x</p>')).toBe('<p>x</p>')
     })
