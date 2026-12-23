@@ -44,6 +44,14 @@ const droppedContentTags = [
   'noembed',
   'noframes',
 ]
+/**
+ * postcss (style) and launder (href, src) are quadratic in some long values: a 200 KB style took
+ * 17 s. Longer values are dropped before either runs; real mail stays far below these sizes, and
+ * a Content-ID is at most 255 characters.
+ */
+const maxStyleLength = 2_048
+const maxHrefLength = 8_192
+const maxCidSrcLength = 4 + 255
 const safeDataImage = /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i
 const maxDataImageLength = 512 * 1024
 const cssValue = [/^(?:[^\\()<>]|(?:rgba?|hsla?)\([^\\()<>]*\))*$/i]
@@ -161,14 +169,24 @@ const options: IOptions = {
   nonTextTags: droppedContentTags,
   disallowedTagsMode: 'discard',
   transformTags: {
-    a: (tagName, attribs) => ({
-      tagName,
-      attribs: { ...attribs, target: '_blank', rel: 'noopener noreferrer nofollow' },
-    }),
+    '*': (tagName, attribs) => ({ tagName, attribs: withoutLongStyle(attribs) }),
+    a: (tagName, attribs) => {
+      const bounded = withoutLongStyle(attribs)
+      const { href: _dropped, ...withoutHref } = bounded
+      const kept = (bounded.href?.length ?? 0) <= maxHrefLength ? bounded : withoutHref
+      return {
+        tagName,
+        attribs: { ...kept, target: '_blank', rel: 'noopener noreferrer nofollow' },
+      }
+    },
     img: (tagName, attribs) => {
-      const { src, 'data-remote-src': _ignored, ...rest } = attribs
+      const { src, 'data-remote-src': _ignored, ...rest } = withoutLongStyle(attribs)
       const value = src?.trim() ?? ''
-      if (/^cid:/i.test(value)) return { tagName, attribs: { src: value, ...rest } }
+      if (/^cid:/i.test(value))
+        return {
+          tagName,
+          attribs: value.length <= maxCidSrcLength ? { src: value, ...rest } : rest,
+        }
       if (value.length <= maxDataImageLength && safeDataImage.test(value))
         return { tagName, attribs: { src: value, ...rest } }
       if (/^https?:\/\//i.test(value))
@@ -176,6 +194,13 @@ const options: IOptions = {
       return { tagName, attribs: rest }
     },
   },
+}
+
+/** transformTags['*'] does not run for tags with their own transform, so each one calls this. */
+function withoutLongStyle(attribs: Record<string, string>) {
+  if ((attribs.style?.length ?? 0) <= maxStyleLength) return attribs
+  const { style: _dropped, ...rest } = attribs
+  return rest
 }
 
 export function sanitizeEmailHtml(html: string) {

@@ -112,4 +112,48 @@ describe('email HTML sanitization', () => {
       ),
     ).toBe('Hello\u00a0team\nBye')
   })
+
+  describe('attribute values that make the sanitizer quadratic', () => {
+    const cpuMs = (run: () => string) => {
+      const started = process.cpuUsage()
+      const output = run()
+      const { user, system } = process.cpuUsage(started)
+      return { output, elapsed: (user + system) / 1_000 }
+    }
+
+    it('drops an oversized style attribute before CSS parsing', () => {
+      const { output, elapsed } = cpuMs(() =>
+        sanitizeEmailHtml(`<b style="color: ${'x '.repeat(100_000)}important">hi</b>`),
+      )
+      expect(elapsed).toBeLessThan(2_000)
+      expect(output).toBe('<b>hi</b>')
+    }, 120_000)
+
+    it('drops an oversized link before URL checks', () => {
+      const { output, elapsed } = cpuMs(() =>
+        sanitizeEmailHtml(`<a href="${'a<!---->'.repeat(25_000)}">x</a>`),
+      )
+      expect(elapsed).toBeLessThan(2_000)
+      expect(output).not.toContain('href')
+      expect(output).toContain('>x</a>')
+    }, 120_000)
+
+    it('drops a cid reference longer than any Content-ID', () => {
+      expect(sanitizeEmailHtml(`<img src="cid:${'a'.repeat(300)}" alt="x">`)).toBe(
+        '<img alt="x" />',
+      )
+      expect(sanitizeEmailHtml('<img src="cid:logo@example.com">')).toContain(
+        'src="cid:logo@example.com"',
+      )
+    })
+
+    it('keeps ordinary styles and links on tags with their own transforms', () => {
+      const html = sanitizeEmailHtml(
+        '<a href="https://example.com/x" style="color:#00f">l</a><img src="cid:a" style="width:10px">',
+      )
+      expect(html).toContain('href="https://example.com/x"')
+      expect(html).toContain('style="color:#00f"')
+      expect(html).toContain('style="width:10px"')
+    })
+  })
 })
