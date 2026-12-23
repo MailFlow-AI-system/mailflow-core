@@ -62,7 +62,7 @@ if (inboundEmail.enabled) {
     reportReconcilePageLimit: (prefix) =>
       logger.warn(
         { operation: 'inbound-reconcile', prefix },
-        'Inbound reconcile stopped at its page limit; remaining keys wait for the next run',
+        'Inbound reconcile stopped at its page limit; later keys under this prefix are not checked',
       ),
   })
 }

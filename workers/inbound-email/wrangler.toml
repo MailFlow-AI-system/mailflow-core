@@ -2,7 +2,7 @@
 #   bunx wrangler@4 deploy --env development|staging|production
 # Required secret per environment (never committed, never a var):
 #   bunx wrangler@4 secret put INBOUND_WEBHOOK_SECRET --env <environment>
-# It must equal the API's and the worker service's INBOUND_WEBHOOK_SECRET in that environment.
+# It must equal the API's INBOUND_WEBHOOK_SECRET in that environment (the worker service has none).
 # The Email Routing catch-all rule for the inbox subdomain is configured in the dashboard and
 # points at the script name of the same environment.
 name = "mailflow-inbound-dev"
