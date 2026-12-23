@@ -24,12 +24,18 @@ export type {
 export { startIdentityWorkspaceWorker } from './workerRuntime.js'
 export { assertWorkspaceDatabaseRole } from './workspaces/databaseRole.js'
 export { createDiscoveryBudget } from './workspaces/discoveryBudget.js'
+export type { InboundRecipientResolution } from './workspaces/inboundRecipients.js'
+export {
+  assertInboundRecipientDatabaseRole,
+  createInboundRecipientResolver,
+} from './workspaces/inboundRecipients.js'
 export type {
   MailWorkspaceAuthority,
   MailWorkspaceResolution,
   MailWorkspaceSelection,
 } from './workspaces/mailWorkspaceAuthority.js'
 export { createMailWorkspaceAuthority } from './workspaces/mailWorkspaceAuthority.js'
+export { createRequestBudget } from './workspaces/requestBudget.js'
 export { createWorkspaceRoutes } from './workspaces/route.js'
 export {
   workspaceReadsEnabled,
