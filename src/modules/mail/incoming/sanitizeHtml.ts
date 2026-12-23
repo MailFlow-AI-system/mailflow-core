@@ -11,7 +11,7 @@ import sanitizeHtml, { type IOptions } from 'sanitize-html'
  *   loaded by default: their URL moves to `data-remote-src`, which a client may restore only
  *   after an explicit user opt-in.
  * - Inline styles are limited to layout and typography properties; values cannot contain
- *   CSS functions other than colors, escapes or angle brackets, which removes `url()` and
+ *   CSS functions other than colors, escapes, braces or angle brackets, which removes `url()` and
  *   `expression()` tracking and injection. Declarations are filtered one by one in linear
  *   time instead of by postcss, which throws (slowly) on every malformed style.
  */
@@ -214,7 +214,7 @@ function withFilteredStyle(attribs: Record<string, string>) {
  * Keeps each `property: value` declaration whose property is allowed and whose value passes
  * cssValue, as `property:value[ !important]` joined by `;`. Splitting on `;` cannot let a value
  * smuggle a function: every piece is checked on its own and none may contain `(` outside a
- * color, `\` or angle brackets (entities are already decoded here).
+ * color, `\`, braces or angle brackets (entities are already decoded here).
  */
 function filterStyle(style: string) {
   if (style.length > maxStyleLength) return ''
