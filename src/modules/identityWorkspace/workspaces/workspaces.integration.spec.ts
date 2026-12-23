@@ -201,6 +201,27 @@ describe('workspace PostgreSQL authority', () => {
         expect(await resolve(slug)).toBeNull()
     })
 
+    it('picks the earliest owner deterministically if the one-owner index were missing', async () => {
+      const client = await fixture.admin.connect()
+      try {
+        await client.query('begin')
+        await client.query('drop index identity_workspace.workspace_one_owner')
+        await client.query(
+          `insert into identity_workspace.member (id, organization_id, user_id, role, created_at)
+          values ($1, $2, $3, 'owner', '2000-01-01T00:00:00Z')`,
+          [randomUUID(), fixture.acme, fixture.otherId],
+        )
+        const { rows } = await client.query(
+          'select workspace_id, owner_id from identity_workspace.resolve_inbound_recipient($1)',
+          [fixture.acmeSlug],
+        )
+        expect(rows).toEqual([{ workspace_id: fixture.acme, owner_id: fixture.otherId }])
+      } finally {
+        await client.query('rollback')
+        client.release()
+      }
+    })
+
     it('keeps direct table reads denied for the runtime role', async () => {
       expect(
         (await fixture.pool.query('select * from identity_workspace.organization')).rows,
