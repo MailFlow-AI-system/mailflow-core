@@ -249,6 +249,13 @@ x
   })
 
   describe('body limits', () => {
+    // CPU time of this test process, so parallel test files competing for cores do not count.
+    async function timed<T>(run: () => Promise<T>) {
+      const started = process.cpuUsage()
+      const parsed = await run()
+      const { user, system } = process.cpuUsage(started)
+      return { parsed, elapsed: (user + system) / 1_000 }
+    }
     const htmlMessage = (html: string) =>
       encode(`From: sender@example.com
 Subject: Big
@@ -313,22 +320,38 @@ ${text}
         )
       const cases = [
         ['100000 unclosed <b>', htmlMessage(unclosed)],
-        ['HTML around the 1 MB limit', htmlMessage(nearLimit)],
         [
           'unclosed <b> after a large payload',
           htmlMessage(`${nearLimit.slice(0, 600_000)}${unclosed}`),
         ],
-        ['text around the 1 MB limit', textMessage('word '.repeat(220_000))],
       ] as const
       for (const [name, raw] of cases) {
-        const started = performance.now()
-        const parsed = await parseInboundMessage(raw, limits)
-        const elapsed = performance.now() - started
-        console.info(`[inbound body limit] ${name}: ${elapsed.toFixed(0)} ms`)
+        const { parsed, elapsed } = await timed(() => parseInboundMessage(raw, limits))
+        console.info(`[inbound body limit] ${name}: ${elapsed.toFixed(0)} ms CPU`)
         expect(elapsed).toBeLessThan(2_000)
         expect(parsed.text.length).toBeGreaterThan(0)
       }
-    })
+    }, 60_000)
+
+    it('keeps ordinary bodies around the 1 MB limit at linear sanitizer cost', async () => {
+      // About 0.4 s of CPU each when the machine is idle. The bound leaves room for a loaded
+      // machine (parallel test files inflate CPU time several times) and still catches any
+      // super-linear regression, which costs tens of seconds at this size.
+      const nearLimit =
+        '<p style="color:#333">Hello <b>team</b> <a href="https://x.test">l</a></p>'.repeat(
+          Math.ceil(1_100_000 / 75),
+        )
+      const cases = [
+        ['HTML around the 1 MB limit', htmlMessage(nearLimit)],
+        ['text around the 1 MB limit', textMessage('word '.repeat(220_000))],
+      ] as const
+      for (const [name, raw] of cases) {
+        const { parsed, elapsed } = await timed(() => parseInboundMessage(raw, limits))
+        console.info(`[inbound body limit] ${name}: ${elapsed.toFixed(0)} ms CPU`)
+        expect(elapsed, name).toBeLessThan(5_000)
+        expect(parsed.text.length).toBeGreaterThan(0)
+      }
+    }, 60_000)
 
     it('bounds htmlparser2 stack work for adversarial HTML under the body limit', async () => {
       // htmlparser2 scans its open-element stack for closing tags and moves it on every push and
@@ -352,9 +375,9 @@ ${text}
         ['ignored nested forms', `<form>${'<i>'.repeat(9_990)}${'<s><form></s>'.repeat(74_000)}`],
       ] as const
       for (const [name, html] of cases) {
-        const started = performance.now()
-        const parsed = await parseInboundMessage(htmlMessage(html), limits)
-        const elapsed = performance.now() - started
+        const { parsed, elapsed } = await timed(() =>
+          parseInboundMessage(htmlMessage(html), limits),
+        )
         expect(elapsed, name).toBeLessThan(2_000)
         expect(parsed.bodyTruncated, name).toBe(true)
         expect(parsed.text.endsWith(INBOUND_TRUNCATION_MARKER), name).toBe(true)
@@ -370,6 +393,6 @@ ${text}
       )
       expect(parsed.html).not.toBeNull()
       expect(parsed.bodyTruncated).toBe(false)
-    })
+    }, 60_000)
   })
 })
