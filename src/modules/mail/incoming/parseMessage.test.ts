@@ -414,6 +414,14 @@ ${text}
       expect(parsed.html).toBeNull()
     })
 
+    it('does not charge a </br>, which htmlparser2 turns into a void <br>, as a pop', async () => {
+      const parsed = await parseInboundMessage(
+        htmlMessage(`${'<div>'.repeat(160)}${'</br>'.repeat(196_000)}`),
+        limits,
+      )
+      expect(parsed.html).not.toBeNull()
+    }, 60_000)
+
     it('keeps HTML that leaves thousands of elements open or nests void elements deeply', async () => {
       // Elements still open at the end are closed without moving the stack, and void elements
       // never enter it; neither may be charged as stack work.

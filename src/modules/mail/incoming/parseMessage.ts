@@ -153,12 +153,13 @@ function htmlParserWorkExceeded(html: string) {
   let work = 0
   let observed = 0
   // Implied close events move the stack only when they popped an element: void elements and
-  // the elements closed at the end of input leave it as it was. An explicit close always pops,
-  // including the element a stray `</p>` opens and closes within one tag event.
+  // the elements closed at the end of input leave it as it was. An explicit close pops, even
+  // the element a stray `</p>` opens and closes within one tag event; the one exception is
+  // `</br>`, which the parser turns into a void `<br>` without touching the stack.
   const parser = new Parser(
     {
-      onclosetag: (_name, isImplied) =>
-        charge(!isImplied || stack.length < observed ? stack.length + 1 : 1),
+      onclosetag: (name, isImplied) =>
+        charge((!isImplied && name !== 'br') || stack.length < observed ? stack.length + 1 : 1),
     },
     { decodeEntities: true },
   )
