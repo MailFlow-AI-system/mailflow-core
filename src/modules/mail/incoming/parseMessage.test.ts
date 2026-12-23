@@ -162,7 +162,11 @@ Content-Type: text/html; charset=utf-8
     )
     expect(parsed.attachments.map(({ filename }) => filename)).toEqual(['exact.bin'])
     expect(parsed.droppedAttachments).toBe(1)
-    expect(parsed.text).toBe('See attached.')
+    expect(parsed.text).toBe(
+      'See attached.\n\n[1 attachment was not included because it exceeded the attachment limits]',
+    )
+    expect(parsed.html).toBeNull()
+    expect(parsed.bodyTruncated).toBe(false)
   })
 
   it('drops attachments beyond the count limit in message order', async () => {
@@ -176,6 +180,125 @@ Content-Type: text/html; charset=utf-8
     )
     expect(parsed.attachments.map(({ filename }) => filename)).toEqual(['file-0.txt', 'file-1.txt'])
     expect(parsed.droppedAttachments).toBe(2)
+    expect(parsed.text).toBe(
+      'See attached.\n\n[2 attachments were not included because they exceeded the attachment limits]',
+    )
+    expect(parsed.bodyTruncated).toBe(false)
+  })
+
+  describe('dropped attachment notice', () => {
+    const oneDropped = '[1 attachment was not included because it exceeded the attachment limits]'
+    const large = attachment('large.bin', 'application/octet-stream', Buffer.alloc(1_001, 1))
+    const mixed = (contentType: string, body: string, parts: string) =>
+      encode(`From: sender@example.com
+Subject: Files
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: ${contentType}; charset=utf-8
+
+${body}
+${parts}--b1--
+`)
+
+    it('is appended to the sanitized HTML and to the derived text', async () => {
+      const parsed = await parseInboundMessage(
+        mixed(
+          'text/html',
+          '<p onclick="steal()">See attached.</p><script>alert(1)</script>',
+          large,
+        ),
+        limits,
+      )
+      expect(parsed.html).toBe(`<p>See attached.</p><p>${oneDropped}</p>`)
+      expect(parsed.text).toBe(`See attached.\n\n${oneDropped}`)
+      expect(parsed.bodyTruncated).toBe(false)
+    })
+
+    it('is the whole text when the body is empty', async () => {
+      const parsed = await parseInboundMessage(mixed('text/plain', '', large), limits)
+      expect(parsed.text).toBe(oneDropped)
+      expect(parsed.html).toBeNull()
+      expect(parsed.bodyTruncated).toBe(false)
+    })
+
+    it('follows the truncation marker when the body was also shortened', async () => {
+      const parsed = await parseInboundMessage(
+        mixed('text/html', '<p>row</p>'.repeat(300), large),
+        { ...limits, maxBodyBytes: 1_000 },
+      )
+      expect(parsed.bodyTruncated).toBe(true)
+      expect(parsed.html?.startsWith('<p>row</p>')).toBe(true)
+      expect(parsed.html?.endsWith(`<p>${INBOUND_TRUNCATION_MARKER}</p><p>${oneDropped}</p>`)).toBe(
+        true,
+      )
+      expect(parsed.text.startsWith('row')).toBe(true)
+      expect(parsed.text.endsWith(`\n\n${INBOUND_TRUNCATION_MARKER}\n\n${oneDropped}`)).toBe(true)
+    })
+
+    it('is absent when every attachment was kept', async () => {
+      const parsed = await parseInboundMessage(
+        mixed(
+          'text/html',
+          '<p>See attached.</p>',
+          attachment('small.bin', 'application/octet-stream', Buffer.alloc(1_000, 1)),
+        ),
+        limits,
+      )
+      expect(parsed.attachments).toHaveLength(1)
+      expect(parsed.html).toBe('<p>See attached.</p>')
+      expect(parsed.text).toBe('See attached.')
+    })
+  })
+
+  describe('blank text part', () => {
+    const alternative = (text: string, html: string) =>
+      encode(`From: sender@example.com
+Subject: Alternative
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="a1"
+
+--a1
+Content-Type: text/plain; charset=utf-8
+
+${text}
+--a1
+Content-Type: text/html; charset=utf-8
+
+${html}
+--a1--
+`)
+    const overBudget = `${'<span>'.repeat(20_000)}deep &amp; text`
+
+    it.each([
+      ['spaces and line breaks', ' \n'],
+      ['non-breaking spaces', '\u00a0\n\u00a0'],
+      ['only NUL characters', '\u0000'],
+      ['whitespace above the body limit', ' '.repeat(3_000)],
+    ])('counts as absent and derives the text from the HTML: %s', async (_name, blank) => {
+      const parsed = await parseInboundMessage(alternative(blank, '<p>Hi <b>there</b></p>'), {
+        ...limits,
+        maxBodyBytes: 1_000,
+      })
+      expect(parsed.text).toBe('Hi there')
+      expect(parsed.html).toBe('<p>Hi <b>there</b></p>')
+      expect(parsed.bodyTruncated).toBe(false)
+    })
+
+    it('counts as absent when the HTML is over the parser budget', async () => {
+      const parsed = await parseInboundMessage(alternative(' \n', overBudget), limits)
+      expect(parsed.html).toBeNull()
+      expect(parsed.text).toBe(`deep & text\n\n${INBOUND_TRUNCATION_MARKER}`)
+      expect(parsed.bodyTruncated).toBe(true)
+    })
+
+    it('does not displace a text part that has content', async () => {
+      const normal = await parseInboundMessage(alternative(' Plain ', '<p>Rich</p>'), limits)
+      expect(normal.text).toBe('Plain')
+      const degraded = await parseInboundMessage(alternative(' Plain ', overBudget), limits)
+      expect(degraded.text).toBe(`Plain\n\n${INBOUND_TRUNCATION_MARKER}`)
+    })
   })
 
   it('removes NUL characters from every stored string', async () => {

@@ -58,7 +58,6 @@ export async function parseInboundMessage(
   const from = firstMailbox(email.from)
   const envelopeFrom = clean(fallback.envelopeFrom ?? '', 320) || null
   const senderEmail = clean(from?.address ?? '', 320) || envelopeFrom
-  const body = boundedBody(email.html, email.text, limits.maxBodyBytes)
   const attachments: ParsedInboundAttachment[] = []
   let droppedAttachments = 0
   for (const part of email.attachments) {
@@ -83,6 +82,7 @@ export async function parseInboundMessage(
       sha256: createHash('sha256').update(bytes).digest('hex'),
     })
   }
+  const body = boundedBody(email.html, email.text, limits.maxBodyBytes, droppedAttachments)
 
   return {
     internetMessageId: messageIds(email.messageId ?? '')[0] ?? null,
@@ -107,11 +107,18 @@ export async function parseInboundMessage(
 
 /**
  * Bounds both bodies to `maxBytes` of UTF-8 before any HTML work, so sanitizer cost is capped.
- * A shortened or degraded body keeps its content and gains a visible marker.
+ * A shortened or degraded body keeps its content and gains a visible marker; dropped attachments
+ * add a notice after it. A blank text part counts as absent, so it never hides the HTML's text.
  */
-function boundedBody(rawHtml: string | undefined, rawText: string | undefined, maxBytes: number) {
+function boundedBody(
+  rawHtml: string | undefined,
+  rawText: string | undefined,
+  maxBytes: number,
+  droppedAttachments: number,
+) {
   const htmlInput = rawHtml ? truncateUtf8(stripNul(rawHtml), maxBytes) : null
-  const textInput = rawText ? truncateUtf8(stripNul(rawText), maxBytes) : null
+  const plainText = stripNul(rawText ?? '').trim()
+  const textInput = plainText ? truncateUtf8(plainText, maxBytes) : null
   let truncated = Boolean(htmlInput?.truncated || textInput?.truncated)
   let html: string | null = null
   let derivedText: string | null = null
@@ -125,11 +132,21 @@ function boundedBody(rawHtml: string | undefined, rawText: string | undefined, m
     }
   }
   let text = (textInput?.value ?? derivedText ?? '').trim()
-  if (truncated) {
-    text = text ? `${text}\n\n${INBOUND_TRUNCATION_MARKER}` : INBOUND_TRUNCATION_MARKER
-    if (html) html = `${html}<p>${INBOUND_TRUNCATION_MARKER}</p>`
+  const notices: string[] = []
+  if (truncated) notices.push(INBOUND_TRUNCATION_MARKER)
+  if (droppedAttachments > 0) notices.push(droppedAttachmentsNotice(droppedAttachments))
+  for (const notice of notices) {
+    text = text ? `${text}\n\n${notice}` : notice
+    if (html) html = `${html}<p>${notice}</p>`
   }
   return { html, text, truncated }
+}
+
+/** Trusted text, like the truncation marker; covers both the size and the count limit. */
+function droppedAttachmentsNotice(count: number) {
+  return count === 1
+    ? '[1 attachment was not included because it exceeded the attachment limits]'
+    : `[${count} attachments were not included because they exceeded the attachment limits]`
 }
 
 function truncateUtf8(value: string, maxBytes: number) {
