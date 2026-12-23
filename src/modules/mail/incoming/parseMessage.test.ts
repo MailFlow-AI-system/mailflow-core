@@ -141,6 +141,16 @@ Content-Type: text/html; charset=utf-8
     ])
   })
 
+  it('never cuts an attachment name inside a surrogate pair', async () => {
+    const parsed = await parseInboundMessage(
+      withAttachments([
+        attachment(`${'f'.repeat(254)}\u{1F600}`, 'application/octet-stream', Buffer.from('x')),
+      ]),
+      limits,
+    )
+    expect(parsed.attachments[0]?.filename.isWellFormed()).toBe(true)
+  })
+
   it('drops attachments above the size limit and keeps the message', async () => {
     const parsed = await parseInboundMessage(
       withAttachments([

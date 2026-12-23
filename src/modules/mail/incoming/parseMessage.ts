@@ -244,7 +244,7 @@ function filename(value: string | null, position: number) {
       .split(/[\\/]/)
       .pop()
       ?.trim() ?? ''
-  const safe = base.replace(/^\.+/, '').slice(0, 255)
+  const safe = base.replace(/^\.+/, '').slice(0, 255).toWellFormed()
   return safe || `attachment-${position + 1}`
 }
 
