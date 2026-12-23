@@ -403,6 +403,17 @@ ${text}
       }
     }, 120_000)
 
+    it('charges a stray </p> for the element it opens and closes at full depth', async () => {
+      // Each one scans, pushes and pops a 9,000 deep stack: about 27M of work for 1,500 of them,
+      // which with the opening tags passes the budget.
+      const parsed = await parseInboundMessage(
+        htmlMessage(`${'<i>'.repeat(9_000)}${'</p>'.repeat(1_500)}`),
+        limits,
+      )
+      expect(parsed.bodyTruncated).toBe(true)
+      expect(parsed.html).toBeNull()
+    })
+
     it('keeps HTML that leaves thousands of elements open or nests void elements deeply', async () => {
       // Elements still open at the end are closed without moving the stack, and void elements
       // never enter it; neither may be charged as stack work.
