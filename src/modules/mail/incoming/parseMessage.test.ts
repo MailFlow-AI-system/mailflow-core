@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { INBOUND_TRUNCATION_MARKER, parseInboundMessage } from './parseMessage.js'
 import { InboundFailureError } from './types.js'
@@ -259,6 +260,12 @@ x
   })
 
   describe('body limits', () => {
+    it('guards with the same htmlparser2 copy that sanitize-html parses with', () => {
+      const require = createRequire(import.meta.url)
+      const fromSanitizer = createRequire(require.resolve('sanitize-html')).resolve('htmlparser2')
+      expect(fromSanitizer).toBe(require.resolve('htmlparser2'))
+    })
+
     // CPU time of this test process, so parallel test files competing for cores do not count.
     async function timed<T>(run: () => Promise<T>) {
       const started = process.cpuUsage()
