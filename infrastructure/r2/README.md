@@ -31,6 +31,10 @@ uploads/{workspaceId}/mail/attachments/{attachmentId}
 workspaces/{workspaceId}/mail/attachments/{attachmentId}/{versionId}
 ```
 
+Received mail is written by the inbound Email Worker under
+`inbound/{yyyy}/{mm}/{dd}/{uuid}.eml` (UTC). These raw objects are the durable record that the
+reconcile job replays, so `inbound/` must not get a short expiration.
+
 The workspace segment is encoded; names and original filenames stay in metadata.
 Unique final versions preserve immutable completion and retry safety. Core checks
 both workspace membership and owner access before signing or reading a file.

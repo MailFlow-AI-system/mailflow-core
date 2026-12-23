@@ -4,6 +4,11 @@ import { assertWorkspaceDatabaseRole } from './databaseRole.js'
 import { createDiscoveryBudget } from './discoveryBudget.js'
 import { createWorkspaceTestFixture } from './fixtures.test-support.js'
 import { inIdentityTransaction } from './identityTransaction.js'
+import {
+  assertInboundRecipientDatabaseRole,
+  createInboundRecipientResolver,
+} from './inboundRecipients.js'
+import { createRequestBudget } from './requestBudget.js'
 import { createWorkspaceReader } from './workspaceReader.js'
 
 describe('workspace PostgreSQL authority', () => {
@@ -167,5 +172,82 @@ describe('workspace PostgreSQL authority', () => {
         [`workspace-discovery:${attackerId}`, `workspace-discovery:${observerId}`],
       ])
     }
+  })
+
+  describe('inbound recipient authority', () => {
+    it('resolves an exact workspace slug to the workspace and its owner without a session', async () => {
+      const resolve = createInboundRecipientResolver(fixture.pool)
+      expect(await resolve(fixture.acmeSlug)).toEqual({
+        workspaceId: fixture.acme,
+        ownerId: fixture.userId,
+      })
+      expect(await resolve(fixture.northwindSlug)).toEqual({
+        workspaceId: fixture.northwind,
+        ownerId: fixture.otherId,
+      })
+    })
+
+    it('returns nothing for unknown, partial, wildcard or malformed slugs', async () => {
+      const resolve = createInboundRecipientResolver(fixture.pool)
+      for (const slug of [
+        'missing-workspace',
+        fixture.acmeSlug.slice(0, -1),
+        `${fixture.acmeSlug.slice(0, 4)}%`,
+        fixture.acmeSlug.toUpperCase(),
+        `${fixture.acmeSlug}'--`,
+        '',
+        'a'.repeat(64),
+      ])
+        expect(await resolve(slug)).toBeNull()
+    })
+
+    it('picks the earliest owner deterministically if the one-owner index were missing', async () => {
+      const client = await fixture.admin.connect()
+      try {
+        await client.query('begin')
+        await client.query('drop index identity_workspace.workspace_one_owner')
+        await client.query(
+          `insert into identity_workspace.member (id, organization_id, user_id, role, created_at)
+          values ($1, $2, $3, 'owner', '2000-01-01T00:00:00Z')`,
+          [randomUUID(), fixture.acme, fixture.otherId],
+        )
+        const { rows } = await client.query(
+          'select workspace_id, owner_id from identity_workspace.resolve_inbound_recipient($1)',
+          [fixture.acmeSlug],
+        )
+        expect(rows).toEqual([{ workspace_id: fixture.acme, owner_id: fixture.otherId }])
+      } finally {
+        await client.query('rollback')
+        client.release()
+      }
+    })
+
+    it('keeps direct table reads denied for the runtime role', async () => {
+      expect(
+        (await fixture.pool.query('select * from identity_workspace.organization')).rows,
+      ).toEqual([])
+    })
+
+    it('verifies the privileged function grant and rejects the owner role', async () => {
+      await assertInboundRecipientDatabaseRole(fixture.pool)
+      await expect(assertInboundRecipientDatabaseRole(fixture.admin)).rejects.toThrow(
+        'Inbound email',
+      )
+    })
+
+    it('limits a shared request budget across instances within one minute', async () => {
+      const key = `inbound-test:${randomUUID()}`
+      const first = createRequestBudget(fixture.pool, key, 5)
+      const second = createRequestBudget(fixture.pool, key, 5)
+      try {
+        const outcomes = await Promise.all(
+          Array.from({ length: 8 }, (_, index) => (index % 2 ? first : second)()),
+        )
+        expect(outcomes.filter((wait) => wait === 0)).toHaveLength(5)
+        expect(outcomes.filter((wait) => wait > 0 && wait <= 60)).toHaveLength(3)
+      } finally {
+        await fixture.admin.query('delete from identity_workspace.rate_limit where key = $1', [key])
+      }
+    })
   })
 })

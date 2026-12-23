@@ -60,6 +60,57 @@ Migrations `0012`/`0013` add the handoff table and its two `SECURITY DEFINER` fu
 applying them, grant `EXECUTE` on `issue_workspace_handoff(text, text)` and
 `consume_workspace_handoff(text, text)` to the runtime role; startup fails closed otherwise.
 
+## Inbound email
+
+Mail to `{workspace-slug}[+tag]@{INBOUND_EMAIL_DOMAIN}` is received by the Cloudflare Email Worker
+in [`workers/inbound-email`](workers/inbound-email/README.md), not by Resend (which stays send-only).
+The Worker stores the raw MIME in R2 under `inbound/` and calls two machine-to-machine routes that
+are outside the session surface and accept only an HMAC over the raw body and a timestamp within
+five minutes (`X-MailFlow-Timestamp`, `X-MailFlow-Signature`):
+
+- `POST /internal/inbound-email/v1/address-check` → `{ "accept": boolean }`, nothing else; one
+  directory lookup per call. Only rejections spend a shared budget of
+  `INBOUND_ADDRESS_CHECKS_PER_MINUTE`; once it is spent, unknown addresses get `429` (the Worker
+  answers the sender with a temporary failure) while valid recipients are always accepted.
+- `POST /internal/inbound-email/v1/messages` → `202`; only records the object in `mail.inbound_email`.
+
+The worker service processes the queue: it reads the object, parses it with `postal-mime`,
+sanitizes HTML, stores attachments as clean files (stored under the workspace owner, readable by
+every workspace member with `mail.read` through the message detail, `inline` and `download`
+routes, never across workspaces), threads by
+`In-Reply-To`/`References` inside the recipient workspace only, and inserts the message so it
+appears in the existing Inbox API. Transient failures (storage, database, unexpected errors)
+retry with exponential backoff from 30 s, at most one hour apart, for 24 hours after the first
+attempt, then end in `failed` with `failure_kind = 'transient'`. Unknown recipients, invalid
+addresses, unparseable or oversized messages fail at once as `permanent`. A missing R2 object is
+transient for its first 15 minutes and permanent afterwards. Every
+`INBOUND_RECONCILE_INTERVAL_SECONDS` the worker lists the last `INBOUND_RECONCILE_LOOKBACK_DAYS` of
+`inbound/`, enqueues objects the webhook missed and gives transient failures a new 24 hour window
+(with the default two-day lookback, at most once). The R2 object key is unique in the queue and on
+the message, so the webhook, reconcile and retries yield one message. The Message-ID is unique per
+workspace: the same email sent to two addresses of a workspace is stored once, and a later message
+that reuses a stored Message-ID is dropped rather than replacing or re-threading the original. To replay any failed job by
+hand, set its `state` to `pending`, `attempts` to `0` and `first_attempt_at` to null.
+
+Limits: raw messages above `INBOUND_MAX_RAW_BYTES` are rejected by the Worker (and fail at the
+processor); attachments beyond `INBOUND_MAX_ATTACHMENTS` or above `INBOUND_MAX_ATTACHMENT_BYTES`
+are dropped and counted in `dropped_attachments`, and the message is kept. HTML and text bodies are
+cut to `INBOUND_MAX_BODY_BYTES` (default and maximum 1 MB) before sanitizing. The HTML is first
+run through the sanitizer's own parser (htmlparser2) with its open-element stack work counted;
+HTML whose stack would grow past 10 000 elements or whose stack work passes a fixed budget is
+dropped in favor of linearly extracted text, because the sanitizer's cost grows with both. Either case appends `[Message truncated]` and sets
+`mail.inbound_email.body_truncated`.
+
+HTML is reduced to an allowlist before storage: no scripts, event handlers, forms, frames, SVG,
+MathML, `<style>` or CSS functions other than colors; links allow http, https and mailto only;
+images allow `cid:` and raster `data:` URLs. Remote images are not loaded: their URL moves to
+`data-remote-src` for a client to restore only after the user opts in.
+
+Rollout: apply Mail and Identity migrations `0014`, repeat the runtime role grants (including
+`EXECUTE` on `identity_workspace.resolve_inbound_recipient(text)`), set the variables in
+[.env.example](.env.example) on the API and worker services (`INBOUND_WEBHOOK_SECRET` on the API
+only), then deploy the Worker.
+
 ## Local workspaces
 
 `bun run dev` hosts workspaces on `http://{slug}.localhost:3000`. The local runner verifies

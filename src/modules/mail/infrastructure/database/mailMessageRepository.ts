@@ -62,8 +62,10 @@ export function createMailMessageRepository(pool: MailPool): MailMessageReposito
         await markRead(client, workspaceId, userId, id)
         const state = await readMessageState(client, workspaceId, userId, id)
         if (!state) return null
+        // Inbox files belong to the message, not to the member who reads it: any member of the
+        // workspace sees them. RLS and the workspace filter keep other workspaces out.
         const storedAttachments = await db
-          .select({
+          .selectDistinctOn([inboxMessageAttachments.position], {
             id: attachments.id,
             filename: attachments.filename,
             contentType: attachments.contentType,
@@ -82,12 +84,11 @@ export function createMailMessageRepository(pool: MailPool): MailMessageReposito
           .where(
             and(
               eq(inboxMessageAttachments.workspaceId, workspaceId),
-              eq(inboxMessageAttachments.userId, userId),
               eq(inboxMessageAttachments.messageId, id),
               eq(attachments.status, 'clean'),
             ),
           )
-          .orderBy(inboxMessageAttachments.position)
+          .orderBy(inboxMessageAttachments.position, inboxMessageAttachments.userId)
         const { id: _id, ...messageState } = state
         return {
           id: row.id,
