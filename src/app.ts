@@ -55,6 +55,7 @@ export function createApp({
     allowedOrigins: allowedAuthOrigins,
     ...(isAllowedAuthOrigin ? { isAllowedOrigin: isAllowedAuthOrigin } : {}),
     ...(onboarding ? { onboarding } : {}),
+    ...(config.proxySecret ? { proxySecret: config.proxySecret } : {}),
   })
   app.route('/', createHealthModule({ checkDatabase }))
   if (inboundEmail) app.route('/', createInboundEmailRoutes(inboundEmail))
