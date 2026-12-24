@@ -28,6 +28,11 @@ export type AttachmentView = Omit<AttachmentRecord, 'status'> & {
 export type AttachmentRepository = {
   create: (record: AttachmentRecord & MailContext) => Promise<AttachmentRecord>
   get: (context: MailContext, id: string) => Promise<AttachmentRecord | null>
+  /**
+   * A clean file attached to a received message of the context's workspace, whoever stored
+   * it. Lets every member read inbox files; never crosses workspaces.
+   */
+  getInboxAttachment: (context: MailContext, id: string) => Promise<AttachmentRecord | null>
   isAssociated: (context: MailContext, id: string) => Promise<boolean>
   isFinalKeyReferenced: (key: string, workspaceId?: string) => Promise<boolean>
   claimExpired: (limit: number, token: string) => Promise<AttachmentRecord[]>

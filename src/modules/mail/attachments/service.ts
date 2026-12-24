@@ -22,7 +22,11 @@ export function createAttachmentService({
   async function getView(context: MailContext, id: string): Promise<AttachmentView | null> {
     assertMailContext(context)
     const record = await repository.get(context, id)
-    if (!record || record.status === 'deleting') return null
+    if (!record || record.status === 'deleting') {
+      // Not the caller's own upload: a file of a received message in the same workspace.
+      const shared = await repository.getInboxAttachment(context, id)
+      return shared?.status === 'clean' ? { ...shared, associated: true, status: 'clean' } : null
+    }
     const associated = await repository.isAssociated(context, id)
     return {
       ...record,

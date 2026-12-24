@@ -49,3 +49,14 @@ it('reserves every environment host that shares the workspace namespace', () => 
   ])
     expect(signupSchema.safeParse({ ...value, workspaceSlug }).success).toBe(false)
 })
+
+it('reserves the mailbox local parts that RFC 2142 and bounces require', () => {
+  const value = {
+    name: 'Maya',
+    email: 'maya@example.com',
+    password: 'correct horse battery',
+    workspaceName: 'Team',
+  }
+  for (const workspaceSlug of ['postmaster', 'abuse', 'hostmaster', 'mailer-daemon'])
+    expect(signupSchema.safeParse({ ...value, workspaceSlug }).success).toBe(false)
+})
