@@ -41,6 +41,31 @@ function createTestApp(
 }
 
 describe('application', () => {
+  it('trusts the client IP forwarded with the configured proxy secret', async () => {
+    const proxySecret = 'proxy-secret-for-tests-0123456789abcdef'
+    const handler = vi.fn(async (_request: Request) => new Response(null))
+    const app = createTestApp(
+      { proxySecret },
+      { auth: { handler, api: { getSession: async () => null } } },
+    )
+    const signIn = (secret: string) =>
+      app.request('/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: {
+          'x-mailflow-proxy-secret': secret,
+          'x-mailflow-client-ip': '203.0.113.9',
+          'cf-connecting-ip': '2a06:98c0:3600::103',
+        },
+      })
+
+    await signIn(proxySecret)
+    await signIn(`${proxySecret}x`)
+
+    expect(
+      handler.mock.calls.map(([request]) => request.headers.get('x-mailflow-resolved-client-ip')),
+    ).toEqual(['203.0.113.9', '2a06:98c0:3600::103'])
+  })
+
   it('removes the global inbox in workspace mode, including direct API requests', async () => {
     const findMessages = vi.fn().mockResolvedValue([])
     const app = createTestApp(
