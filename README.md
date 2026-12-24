@@ -72,11 +72,20 @@ in this order:
 3. `x-real-ip`.
 
 Incoming copies of these internal headers are always stripped, and values must be valid IPv4 or
-IPv6 addresses. `MAILFLOW_PROXY_SECRET` is optional (at least 32 characters; empty means unset) and
-must have the same value in the Web Worker (secret) and the Core API (Railway) of each environment.
-Generate it with `openssl rand -base64 48`. Without it, Core ignores the forwarded header. Residual
-risk: a direct call to the Railway origin with a forged `CF-Connecting-IP` only bypasses per-IP rate
-limiting, not authentication.
+IPv6 addresses without a zone id. Better Auth keys IPv6 clients by their /64 network and
+IPv4-mapped addresses by the IPv4 address.
+
+`MAILFLOW_PROXY_SECRET` is optional (at least 32 characters; empty means unset) and must have the
+same value in the Web Worker (secret) and the Core API (Railway) of each environment. Generate it
+with `openssl rand -base64 48`. While it is missing on either side, or the values differ, Core
+ignores the forwarded header without an error and Web users share the Worker's Cloudflare IP again,
+so set it on both sides and deploy both to get per-user limits.
+
+Residual risk: Core cannot tell whether a request really came through Cloudflare. A client that
+calls the Railway origin directly can forge `CF-Connecting-IP`, choosing a new rate-limit bucket per
+request or filling the bucket of a known IP. It gains no session or access, but the per-IP limit no
+longer slows password guessing or recovery and verification requests from that client. Closing this
+needs an authenticated Cloudflare-to-origin connection, which is not configured in this repository.
 
 ## Inbound email
 

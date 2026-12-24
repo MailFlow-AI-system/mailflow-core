@@ -88,6 +88,20 @@ describe('resolveClientIp', () => {
     ).toBe('192.0.2.10')
   })
 
+  it('skips zone-scoped IPv6 addresses, which Better Auth cannot key on', () => {
+    expect(
+      resolveClientIp(
+        headers({
+          [PROXY_SECRET_HEADER]: secret,
+          [PROXY_CLIENT_IP_HEADER]: 'fe80::1%eth0',
+          'cf-connecting-ip': 'fe80::1%1',
+          'x-real-ip': '192.0.2.10',
+        }),
+        secret,
+      ),
+    ).toBe('192.0.2.10')
+  })
+
   it('returns no IP when no header holds a valid IP', () => {
     expect(
       resolveClientIp(

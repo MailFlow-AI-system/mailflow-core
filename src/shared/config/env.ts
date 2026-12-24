@@ -15,7 +15,7 @@ const rawConfigSchema = z.object({
   OTEL_TRACE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
   OTEL_SERVICE_INSTANCE_ID: z.string().min(1).optional(),
   MAILFLOW_PROXY_SECRET: z.preprocess(
-    (value) => (value === '' ? undefined : value),
+    (value) => (typeof value === 'string' ? value.trim() || undefined : value),
     z.string().min(32).optional(),
   ),
 })

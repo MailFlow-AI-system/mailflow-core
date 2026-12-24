@@ -8,9 +8,11 @@ export const RESOLVED_CLIENT_IP_HEADER = 'x-mailflow-resolved-client-ip'
 export const PROXY_CLIENT_IP_HEADER = 'x-mailflow-client-ip'
 export const PROXY_SECRET_HEADER = 'x-mailflow-proxy-secret'
 
+// Better Auth rejects zone ids (`fe80::1%eth0`) that `isIP` accepts; passing one on would drop the
+// request into its single shared "no trusted IP" bucket instead of trying the next header.
 function validIp(value: string | null) {
   const candidate = value?.trim()
-  return candidate && isIP(candidate) !== 0 ? candidate : undefined
+  return candidate && !candidate.includes('%') && isIP(candidate) !== 0 ? candidate : undefined
 }
 
 function digest(value: string) {
